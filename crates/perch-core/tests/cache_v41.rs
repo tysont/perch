@@ -1,7 +1,7 @@
 //! Baseline checks for the v41 SQLite cache layout before multi-forge
 //! migrations introduce host-scoped repository keys and opaque remote ids.
 
-use perch_github::cache::{Cache, SCHEMA_VERSION};
+use perch_core::cache::{Cache, SCHEMA_VERSION};
 use rusqlite::Connection;
 
 #[test]

@@ -1041,7 +1041,7 @@ fn sql_ts_key(col: &str) -> String {
     )
 }
 
-pub(crate) fn ingest_review_threads(
+pub fn ingest_review_threads(
     conn: &Connection,
     item_id: &str,
     incoming: &[CommentThread],

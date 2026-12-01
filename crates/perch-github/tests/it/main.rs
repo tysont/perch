@@ -3,7 +3,6 @@
 
 mod support;
 
-mod cache_v41;
 mod comment_deletion;
 mod concurrency;
 mod conditional_reads;

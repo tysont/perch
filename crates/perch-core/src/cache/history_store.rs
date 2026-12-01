@@ -3,7 +3,7 @@
 use rusqlite::{params, OptionalExtension};
 
 use super::{Cache, CacheError};
-use crate::client::HistorySubject;
+use crate::history::HistorySubject;
 use crate::discussion::Discussion;
 use crate::items::{Subject, SubjectKind};
 
