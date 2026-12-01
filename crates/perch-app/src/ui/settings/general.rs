@@ -26,8 +26,60 @@ pub(super) fn groups(page: &Page) -> Vec<Group> {
             "Applies to repositories on {}.",
             host.as_deref().unwrap_or(perch_engine::host::HERE)
         )),
+        source_forges_group(page),
         Group::new("Configuration files", files),
     ]
+}
+
+fn source_forges_group(page: &Page) -> Group {
+    let forges = page.state.forges.get_untracked();
+    let rows: Vec<Row> = if forges.is_empty() {
+        vec![Row::new(
+            "forge-default",
+            "github.com",
+            || "Default GitHub forge. Add [forge.providers.<id>] in config.toml for GitLab or Bitbucket.".to_string(),
+            {
+                let page = page.clone();
+                move || controls::open_in_editor_button(page.clone(), "settings-forges-open-config").into_any()
+            },
+        )
+        .keywords(&["forge", "gitlab", "bitbucket", "providers"])]
+    } else {
+        forges
+            .into_iter()
+            .map(|forge| {
+                let id_str = forge.id.as_str().to_string();
+                let kind_str = forge.kind.as_str();
+                let status_str = match &forge.auth_status {
+                    perch_forge::ForgeAuthStatus::Connected { viewer: Some(v) } => {
+                        format!("Connected as {v}")
+                    }
+                    perch_forge::ForgeAuthStatus::Connected { viewer: None } => {
+                        "Configured".to_string()
+                    }
+                    perch_forge::ForgeAuthStatus::Unconfigured => "No credentials".to_string(),
+                    perch_forge::ForgeAuthStatus::Unauthorized => {
+                        "Credentials rejected".to_string()
+                    }
+                    perch_forge::ForgeAuthStatus::AccessExpired { remediation } => {
+                        format!("Access expired: {remediation}")
+                    }
+                    perch_forge::ForgeAuthStatus::Error { message } => format!("Error: {message}"),
+                };
+                let title = format!("{} ({kind_str})", forge.host);
+                let desc = format!("[forge.providers.{id_str}] · {status_str}");
+                let page_c = page.clone();
+                let key = format!("forge-provider-{id_str}");
+                Row::new(key, title, move || desc.clone(), move || {
+                    controls::open_in_editor_button(page_c.clone(), "settings-forge-open-config")
+                        .into_any()
+                })
+                .keywords(&["forge", "gitlab", "bitbucket", "github", "providers"])
+            })
+            .collect()
+    };
+    Group::new("Source forges", rows)
+        .subtitle("Configure GitHub, self-hosted GitLab, or Bitbucket under [forge.providers.<id>] in config.toml.")
 }
 
 /// `secs` as a person would say it: "30 seconds", "1 minute".

@@ -3700,7 +3700,19 @@ impl AppState {
             }
             Event::TrustedServers(trusted) => self.trusted_servers.set(trusted),
             Event::GithubHosts(hosts) => self.github_hosts.set(hosts),
-            Event::Forges(forges) => self.forges.set(forges),
+            Event::Forges(forges) => {
+                for forge in &forges {
+                    if let perch_forge::ForgeAuthStatus::AccessExpired { remediation } =
+                        &forge.auth_status
+                    {
+                        self.complain(format!(
+                            "Access session expired for {}: {remediation}",
+                            forge.host
+                        ));
+                    }
+                }
+                self.forges.set(forges);
+            }
             Event::Settings(mut file) => {
                 // A file that doesn't parse leaves Perch on the settings
                 // it read last, so the page keeps showing those.
