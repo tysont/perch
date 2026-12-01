@@ -23,11 +23,12 @@ pub struct Config {
     /// github.com.
     #[serde(default)]
     pub github_host: Option<String>,
-    /// `[[forge]]` entries: configured source forges (GitHub, GitHub Enterprise,
-    /// GitLab, Bitbucket Cloud/Data Center). When absent, `github.com` (and
+    /// `[forge]` and `[forge.providers.<id>]` entries: configured source forges
+    /// (GitHub, GitHub Enterprise, GitLab, Bitbucket Cloud/Data Center),
+    /// symmetric with `[agent.providers.<id>]`. When absent, `github.com` (and
     /// `github_host` if set) are synthesized automatically.
     #[serde(default)]
-    pub forge: Vec<ForgeConfig>,
+    pub forge: ForgeSection,
     /// The folder a repository added by its name is cloned into, where
     /// the engine is: the home directory with none.
     #[serde(default)]
@@ -82,6 +83,45 @@ pub struct Config {
     pub warnings: Vec<String>,
 }
 
+/// `[forge]` configuration table, mirroring `[agent]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, Deserialize)]
+pub struct ForgeSection {
+    /// Optional default forge provider id when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_provider: Option<String>,
+    /// Keyed `[forge.providers.<id>]` entries, e.g. `[forge.providers.work-gitlab]`.
+    #[serde(default)]
+    pub providers: BTreeMap<String, ForgeProviderConfig>,
+}
+
+/// Configuration for one `[forge.providers.<id>]` table.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, Deserialize)]
+pub struct ForgeProviderConfig {
+    /// Which forge protocol this host speaks.
+    pub kind: ForgeKind,
+    /// Hostname (lowercase), e.g. `"github.com"` or `"gitlab.internal.example"`.
+    pub host: String,
+    /// Optional explicit REST API base URL; derived from `host` and `kind` when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_url: Option<String>,
+    /// Optional explicit GraphQL URL; derived from `host` and `kind` when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graphql_url: Option<String>,
+    /// Git transport preference when cloning or fetching from this forge.
+    #[serde(default)]
+    pub git_protocol: GitProtocol,
+    /// Primary forge authentication (env vars, CLI token command, or fallback token).
+    #[serde(default)]
+    pub auth: ForgeAuthConfig,
+    /// Optional corporate reverse-proxy / zero-trust access header layer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access: Option<ForgeAccessConfig>,
+    /// Optional custom CA bundle or mTLS client certificate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tls: Option<ForgeTlsConfig>,
+}
+
+/// Resolved forge provider pairing its `[forge.providers.<id>]` key with its settings.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, Deserialize)]
 pub struct ForgeConfig {
     /// Stable identifier referenced by `[[repo]] forge = "..."`, e.g. `"work-gitlab"`.
@@ -1543,7 +1583,7 @@ impl Config {
                 hosts.push(host.to_string());
             }
         }
-        for forge in &self.forge {
+        for forge in self.forge.providers.values() {
             if forge.kind == ForgeKind::GitHub {
                 let host = forge.host.trim();
                 if !host.is_empty() && !hosts.iter().any(|h| h.eq_ignore_ascii_case(host)) {
@@ -1555,13 +1595,24 @@ impl Config {
     }
 
     /// All configured forges, synthesizing default `github.com` (and
-    /// `github_host` when set) if not already declared in `[[forge]]`.
+    /// `github_host` when set) if not already declared under `[forge.providers.*]`.
     pub fn resolved_forges(&self) -> Vec<ForgeConfig> {
         let mut out: Vec<ForgeConfig> = self
             .forge
+            .providers
             .iter()
-            .filter(|f| !f.id.as_str().trim().is_empty() && !f.host.trim().is_empty())
-            .cloned()
+            .filter(|(id, f)| !id.trim().is_empty() && !f.host.trim().is_empty())
+            .map(|(id, f)| ForgeConfig {
+                id: ForgeId::new(id.clone()),
+                kind: f.kind,
+                host: f.host.trim().to_ascii_lowercase(),
+                api_url: f.api_url.clone(),
+                graphql_url: f.graphql_url.clone(),
+                git_protocol: f.git_protocol,
+                auth: f.auth.clone(),
+                access: f.access.clone(),
+                tls: f.tls.clone(),
+            })
             .collect();
 
         if !out
@@ -2064,7 +2115,7 @@ impl Config {
             poll_interval_secs: default_poll_secs(),
             agent: AgentConfig::default(),
             github_host: None,
-            forge: Vec::new(),
+            forge: ForgeSection::default(),
             clone_root: None,
             worktrees_dir: None,
             repo: Vec::new(),
@@ -3409,17 +3460,19 @@ identity = "someone/else"
     fn multi_forge_entries_and_nested_gitlab_paths_parse_alongside_github() {
         let config = Config::parse(
             r#"
-            [[forge]]
-            id = "work-gitlab"
+            [forge]
+            default_provider = "work-gitlab"
+
+            [forge.providers.work-gitlab]
             kind = "gitlab"
             host = "gitlab.internal.example"
             git_protocol = "ssh"
 
-            [forge.auth]
+            [forge.providers.work-gitlab.auth]
             token_env = ["GITLAB_TOKEN"]
             token_command = ["glab", "config", "get", "token", "--host", "gitlab.internal.example"]
 
-            [forge.access]
+            [forge.providers.work-gitlab.access]
             header_name = "cf-access-token"
             header_command = ["cloudflared", "access", "token", "-app", "https://gitlab.internal.example"]
             ttl_secs = 300
