@@ -1099,6 +1099,9 @@ pub enum Event {
     /// The hosts a pull request's or an issue's URL is read on, for
     /// Open… and the Browse search box.
     GithubHosts(Vec<String>),
+    /// Configured source forges (GitHub, GitLab, Bitbucket) and their
+    /// capabilities and auth status.
+    Forges(Vec<perch_forge::ForgeSummary>),
     /// Open… named a pull request or an issue GitHub has: the box goes
     /// and the open goes ahead under `navigation_id`.
     OpenReferenceResolved {
@@ -4862,8 +4865,13 @@ async fn run(
         events.clone(),
     );
     let _ = hub.runs.set(run_manager.clone());
+    let (initial_registry, _) = crate::forges::build_registry(
+        &config,
+        session.as_ref().map(|s| s.github.clone()),
+    );
     let ctx = Ctx {
         session: Arc::new(std::sync::RwLock::new(session)),
+        forges: Arc::new(std::sync::RwLock::new(Arc::new(initial_registry))),
         credentials: Arc::new(Credentials {
             resolve: Box::new(resolve_token),
             build: Box::new(GitHub::new),
@@ -7254,6 +7262,8 @@ struct Ctx {
     /// Behind a lock because a poll that finds the token rotated swaps in
     /// a new client, and every task holding a `Ctx` should see it.
     session: Arc<std::sync::RwLock<Option<Session>>>,
+    /// Multi-forge registry covering GitHub, GitLab, and Bitbucket providers.
+    forges: Arc<std::sync::RwLock<Arc<perch_forge::ForgeRegistry>>>,
     /// How a token is looked for again and a client made from it.
     credentials: Arc<Credentials>,
     preparer: Arc<Preparer>,
@@ -7548,6 +7558,40 @@ impl Ctx {
         if let Ok(mut current) = self.session.write() {
             *current = session;
         }
+        let summaries = self.refresh_forges();
+        let _ = self.events.send(Event::Forges(summaries));
+    }
+
+    /// The active multi-forge registry covering every configured forge host.
+    pub(crate) fn forges(&self) -> Arc<perch_forge::ForgeRegistry> {
+        self.forges
+            .read()
+            .map(|r| r.clone())
+            .unwrap_or_else(|poisoned| poisoned.into_inner().clone())
+    }
+
+    /// Look up the owning `Forge` and canonical `RepoKey` for a repository
+    /// identity (either legacy `owner/repo` or canonical `<host>/<path>`).
+    #[allow(dead_code)]
+    pub(crate) fn forge_for_repo(
+        &self,
+        repo_identity: &str,
+    ) -> Option<(Arc<dyn perch_forge::Forge>, perch_core::RepoKey)> {
+        let registry = self.forges();
+        let config = self.config();
+        crate::forges::forge_for_repo_identity(&registry, &config, repo_identity)
+    }
+
+    /// Rebuild the multi-forge registry from the current `Config` and `Session`.
+    pub(crate) fn refresh_forges(&self) -> Vec<perch_forge::ForgeSummary> {
+        let config = self.config();
+        let github = self.github();
+        let (registry, summaries) = crate::forges::build_registry(&config, github);
+        *self
+            .forges
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Arc::new(registry);
+        summaries
     }
 
     /// Look at the host again, under `perchd serve`, and tell every client
@@ -8810,6 +8854,8 @@ fn send_standing_state(standing: Standing, events: &EventSender<Event>) -> Seede
     let _ = events.send(Event::WorkApprovals(approvals));
     let _ = events.send(Event::WorkDefaults(config.work.clone()));
     let _ = events.send(Event::GithubHosts(config.github_hosts()));
+    let (_, forge_summaries) = crate::forges::build_registry(config, None);
+    let _ = events.send(Event::Forges(forge_summaries));
     if let Some(file) = settings {
         let _ = events.send(Event::Settings(file));
     }
@@ -24132,12 +24178,16 @@ mod tests {
             cache.clone(),
             events.clone(),
         );
+        let test_github = Arc::new(GitHub::with_base_uri("token", base).unwrap());
+        let (test_registry, _) =
+            crate::forges::build_registry(&Config::default(), Some(test_github.clone()));
         let ctx = Ctx {
             session: Arc::new(std::sync::RwLock::new(Some(Session {
-                github: Arc::new(GitHub::with_base_uri("token", base).unwrap()),
+                github: test_github,
                 token: "token".into(),
                 source: "test".into(),
             }))),
+            forges: Arc::new(std::sync::RwLock::new(Arc::new(test_registry))),
             credentials: Arc::new(Credentials {
                 resolve: Box::new(|_| None),
                 build: Box::new(|_| Err(perch_github::Error::Network("no builder".into()))),

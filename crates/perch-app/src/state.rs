@@ -255,6 +255,7 @@ pub struct AppState {
     pub repos_known: RwSignal<bool>,
     /// The hosts a pull request's or an issue's URL is read on.
     pub github_hosts: RwSignal<Vec<String>>,
+    pub forges: RwSignal<Vec<perch_forge::ForgeSummary>>,
     /// config.toml as the backend last read it, for the Settings page.
     /// `None` until the backend says, or when there is no place for it.
     /// While the file doesn't parse, its `config` is the one read last,
@@ -544,6 +545,7 @@ impl AppState {
             repos: RwSignal::new(Vec::new()),
             repos_known: RwSignal::new(false),
             github_hosts: RwSignal::new(vec!["github.com".to_string()]),
+            forges: RwSignal::new(Vec::new()),
             settings_file: RwSignal::new(None),
             link: RwSignal::new(None),
             place: RwSignal::new(Default::default()),
@@ -652,6 +654,7 @@ impl AppState {
         copy(self.repos_known, data.repos_known);
         copy(self.trusted_servers, data.trusted_servers);
         copy(self.github_hosts, data.github_hosts);
+        copy(self.forges, data.forges);
         copy(self.settings_file, data.settings_file);
         copy(self.link, data.link);
         copy(self.host_checks, data.host_checks);
@@ -3647,6 +3650,7 @@ impl AppState {
             }
             Event::TrustedServers(trusted) => self.trusted_servers.set(trusted),
             Event::GithubHosts(hosts) => self.github_hosts.set(hosts),
+            Event::Forges(forges) => self.forges.set(forges),
             Event::Settings(mut file) => {
                 // A file that doesn't parse leaves Perch on the settings
                 // it read last, so the page keeps showing those.
