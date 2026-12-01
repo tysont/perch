@@ -3801,6 +3801,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "perch-forge-github"
+version = "0.13.0"
+dependencies = [
+ "jiff",
+ "perch-core",
+ "perch-forge",
+ "perch-forge-conformance",
+ "perch-github",
+ "serde_json",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "perch-git"
 version = "0.13.0"
 dependencies = [
