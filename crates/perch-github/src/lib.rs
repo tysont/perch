@@ -10,12 +10,12 @@ pub mod releases;
 mod responses;
 mod subjects;
 
+pub use perch_core::*;
 pub use perch_core::{
     activity, assignees, cache, comments, config, config_edit, discussion, history, items,
     mentions, model, pulls, reactions, references, reviewers, reviews, search, subscription,
     timeline, users, workflow_runs,
 };
-pub use perch_core::*;
 
 pub use auth::{resolve_token, Token, TokenSource};
 pub use client::{

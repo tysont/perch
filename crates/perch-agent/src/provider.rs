@@ -73,7 +73,10 @@ pub enum ProviderError {
         operation: &'static str,
     },
     #[error("provider `{provider}` is missing required configuration: {detail}")]
-    InvalidConfig { provider: ProviderId, detail: String },
+    InvalidConfig {
+        provider: ProviderId,
+        detail: String,
+    },
     #[error("provider `{provider}` returned HTTP {status}: {body}")]
     HttpStatus {
         provider: ProviderId,
@@ -165,10 +168,7 @@ impl ProviderRegistry {
         self.providers.iter()
     }
 
-    pub fn with_capability(
-        &self,
-        cap: AgentCapabilities,
-    ) -> Vec<Arc<dyn AgentProvider>> {
+    pub fn with_capability(&self, cap: AgentCapabilities) -> Vec<Arc<dyn AgentProvider>> {
         self.providers
             .values()
             .filter(|p| p.capabilities().contains(cap))

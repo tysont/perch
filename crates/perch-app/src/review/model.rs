@@ -7,13 +7,13 @@ use std::sync::Arc;
 use floem::reactive::{RwSignal, SignalGet, SignalUpdate, SignalWith};
 use floem::views::editor::core::cursor::Cursor;
 use floem::views::editor::text::Document;
-use perch_git::{
-    ChangeStatus, ChangedFile, Commit, Dirt, DisplayBuffer, LineStatus, Row, Scope, TreeEntry,
-};
 use perch_core::{
     Anchor, Checks, CommentPlace, CommentThread, Discussion, Issue, IssueComment, Item, PullEvent,
     PullEventKind, PullRequest, PullRequestOverview, PullReviewEvent, ReactionKind, Reactions,
     Review,
+};
+use perch_git::{
+    ChangeStatus, ChangedFile, Commit, Dirt, DisplayBuffer, LineStatus, Row, Scope, TreeEntry,
 };
 
 pub use perch_engine::review::model::{
@@ -6451,24 +6451,22 @@ mod tests {
             Some(CommentPlace::Line)
         );
         assert_eq!(state.github_comment_place("PRRC_99"), None);
-        state
-            .discussion
-            .set(Some(Arc::new(perch_core::Discussion {
-                node_id: "PR_1".into(),
-                reviews: vec![Review {
-                    id: 9,
-                    node_id: "PRR_9".into(),
-                    user: "rohan".into(),
-                    user_avatar_url: String::new(),
-                    body: "lgtm".into(),
-                    state: "APPROVED".into(),
-                    submitted_at: None,
-                    html_url: String::new(),
-                    reactions: Default::default(),
-                    viewer_can_update: true,
-                }],
-                ..Default::default()
-            })));
+        state.discussion.set(Some(Arc::new(perch_core::Discussion {
+            node_id: "PR_1".into(),
+            reviews: vec![Review {
+                id: 9,
+                node_id: "PRR_9".into(),
+                user: "rohan".into(),
+                user_avatar_url: String::new(),
+                body: "lgtm".into(),
+                state: "APPROVED".into(),
+                submitted_at: None,
+                html_url: String::new(),
+                reactions: Default::default(),
+                viewer_can_update: true,
+            }],
+            ..Default::default()
+        })));
         assert_eq!(
             state.github_comment_place("PR_1"),
             Some(CommentPlace::PullRequestBody)

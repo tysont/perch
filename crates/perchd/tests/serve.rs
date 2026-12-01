@@ -13,10 +13,10 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
+use perch_core::Item;
 use perch_engine::backend::{Backend, Event, WindowId, NO_WINDOW};
 use perch_engine::lock::EngineLock;
 use perch_engine::wire;
-use perch_core::Item;
 
 const PERCHD: &str = env!("CARGO_BIN_EXE_perchd");
 

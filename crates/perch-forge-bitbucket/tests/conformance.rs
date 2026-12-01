@@ -2,7 +2,9 @@
 //! Center (REST 1.0), verifying degraded capabilities (`!NOTIFICATIONS`,
 //! `!REACTIONS`, `!STARS`) and distinct ref/URL conventions.
 
-use perch_core::{ForgeAuthConfig, ForgeConfig, ForgeId, ForgeKind, GitProtocol, ItemKind, RepoKey, SubjectKey};
+use perch_core::{
+    ForgeAuthConfig, ForgeConfig, ForgeId, ForgeKind, GitProtocol, ItemKind, RepoKey, SubjectKey,
+};
 use perch_forge::{Forge, ForgeCapabilities};
 use perch_forge_bitbucket::BitbucketForge;
 use perch_forge_conformance::{
@@ -94,7 +96,9 @@ async fn bitbucket_cloud_passes_conformance_with_degraded_capabilities() {
 
     assert_url_and_identity_contract(&forge, &repo, 5);
     assert_capability_consistency(&forge);
-    assert!(!forge.capabilities().contains(ForgeCapabilities::NOTIFICATIONS));
+    assert!(!forge
+        .capabilities()
+        .contains(ForgeCapabilities::NOTIFICATIONS));
     assert!(!forge.capabilities().contains(ForgeCapabilities::REACTIONS));
     assert_eq!(forge.change_ref_spec(5, "abc123").primary_ref, None);
 

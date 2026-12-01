@@ -1438,7 +1438,10 @@ impl Preparer {
         head_sha: Option<&str>,
     ) -> Result<(), Error> {
         let is_gitlab = from.to_ascii_lowercase().contains("gitlab")
-            || bare.to_string_lossy().to_ascii_lowercase().contains("gitlab");
+            || bare
+                .to_string_lossy()
+                .to_ascii_lowercase()
+                .contains("gitlab");
         let primary_ref = if is_gitlab {
             format!("refs/merge-requests/{number}/head")
         } else {
@@ -1481,7 +1484,8 @@ impl Preparer {
                 match fetched {
                     Err(Error::Git { stderr, .. })
                         if !spec.fallback_sha.is_empty()
-                            && stderr.contains(&format!("couldn't find remote ref {primary_ref}")) =>
+                            && stderr
+                                .contains(&format!("couldn't find remote ref {primary_ref}")) =>
                     {
                         self.git
                             .run(Some(bare), fetch(&spec.fallback_sha), FETCH_TIMEOUT)

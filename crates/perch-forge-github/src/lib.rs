@@ -146,7 +146,10 @@ impl Forge for GitHubForge {
             .rsplit_once('@')
             .map_or(authority, |(_, h)| h)
             .split_once(':')
-            .map_or(authority.rsplit_once('@').map_or(authority, |(_, h)| h), |(h, _)| h);
+            .map_or(
+                authority.rsplit_once('@').map_or(authority, |(_, h)| h),
+                |(h, _)| h,
+            );
         if !host.eq_ignore_ascii_case(&self.host) {
             return None;
         }
@@ -363,20 +366,18 @@ impl Forge for GitHubForge {
     ) -> BoxFuture<'a, Result<(), ForgeError>> {
         Box::pin(async move {
             match action {
-                ChangeStateAction::Close => {
-                    self.client
-                        .close_pull_request(key.repo.path(), key.number)
-                        .await
-                        .map(|_| ())
-                        .map_err(|e| self.map_err(e))
-                }
-                ChangeStateAction::Reopen => {
-                    self.client
-                        .reopen_pull_request(key.repo.path(), key.number)
-                        .await
-                        .map(|_| ())
-                        .map_err(|e| self.map_err(e))
-                }
+                ChangeStateAction::Close => self
+                    .client
+                    .close_pull_request(key.repo.path(), key.number)
+                    .await
+                    .map(|_| ())
+                    .map_err(|e| self.map_err(e)),
+                ChangeStateAction::Reopen => self
+                    .client
+                    .reopen_pull_request(key.repo.path(), key.number)
+                    .await
+                    .map(|_| ())
+                    .map_err(|e| self.map_err(e)),
             }
         })
     }
@@ -466,7 +467,12 @@ impl Forge for GitHubForge {
             let gh_draft = to_review_draft(&draft);
             let comment = self
                 .client
-                .create_review_comment(key.repo.path(), key.number, &draft.anchor.commit_sha, &gh_draft)
+                .create_review_comment(
+                    key.repo.path(),
+                    key.number,
+                    &draft.anchor.commit_sha,
+                    &gh_draft,
+                )
                 .await
                 .map_err(|e| self.map_err(e))?;
             Ok(PostedComment {
@@ -537,7 +543,10 @@ impl Forge for GitHubForge {
         })
     }
 
-    fn delete_comment<'a>(&'a self, target: &'a CommentRef) -> BoxFuture<'a, Result<(), ForgeError>> {
+    fn delete_comment<'a>(
+        &'a self,
+        target: &'a CommentRef,
+    ) -> BoxFuture<'a, Result<(), ForgeError>> {
         Box::pin(async move {
             let node_id = self.strip_prefix(&target.comment_id);
             let place = comment_place(target.kind, target.subject.kind);
@@ -599,7 +608,11 @@ impl Forge for GitHubForge {
         Box::pin(async move {
             let compiled = browse::compile_search_query(query);
             let page: u32 = cursor.and_then(|c| c.parse().ok()).unwrap_or(1);
-            let per_page = if query.limit == 0 { 30 } else { query.limit.min(100) };
+            let per_page = if query.limit == 0 {
+                30
+            } else {
+                query.limit.min(100)
+            };
             self.client
                 .search_issues(&compiled, page, per_page)
                 .await

@@ -4,8 +4,8 @@
 
 use std::time::Duration;
 
-use perch_git::{diff, Preparer, RepoId, Step, Store};
 use perch_core::Config;
+use perch_git::{diff, Preparer, RepoId, Step, Store};
 use perch_github::{resolve_token, GitHub};
 
 #[tokio::main]

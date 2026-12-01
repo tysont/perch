@@ -2,8 +2,8 @@
 
 use jiff::Timestamp;
 use perch_core::{
-    Check, CheckKind, CheckRunState, CheckState, Checks, Discussion, Issue, IssueComment,
-    ItemKind, Label, MergeMethods, MergeState, MergeableState, PullRequest, PullRequestOverview,
+    Check, CheckKind, CheckRunState, CheckState, Checks, Discussion, Issue, IssueComment, ItemKind,
+    Label, MergeMethods, MergeState, MergeableState, PullRequest, PullRequestOverview,
     ReactionGroup, ReactionKind, Reactions, Reason, Repository, ReviewComment, ReviewDecision,
     ReviewThreadState, Reviewer, SearchHit, Side, Subject, SubjectKind, Thread,
 };
@@ -301,10 +301,7 @@ pub struct GitLabLinePoint {
     pub new_line: Option<u64>,
 }
 
-pub fn build_discussion(
-    mr: &GitLabMergeRequest,
-    discussions: Vec<GitLabDiscussion>,
-) -> Discussion {
+pub fn build_discussion(mr: &GitLabMergeRequest, discussions: Vec<GitLabDiscussion>) -> Discussion {
     let mut comments = Vec::new();
     let mut review_comments = Vec::new();
     let mut review_threads = Vec::new();
@@ -335,10 +332,7 @@ pub fn build_discussion(
                         .as_ref()
                         .and_then(|s| if is_left { s.old_line } else { s.new_line })
                 });
-                let path = pos
-                    .new_path
-                    .or(pos.old_path)
-                    .unwrap_or_default();
+                let path = pos.new_path.or(pos.old_path).unwrap_or_default();
                 let in_reply_to_id = root_id;
                 if root_id.is_none() {
                     root_id = Some(note.id);

@@ -221,7 +221,10 @@ impl Forge for GitLabForge {
 
     fn viewer(&self) -> BoxFuture<'_, Result<ViewerIdentity, ForgeError>> {
         Box::pin(async move {
-            let user: GitLabUser = self.http.get_json(&format!("{}/user", self.api_base)).await?;
+            let user: GitLabUser = self
+                .http
+                .get_json(&format!("{}/user", self.api_base))
+                .await?;
             Ok(ViewerIdentity {
                 login: user.username,
                 name: user.name,
@@ -232,10 +235,8 @@ impl Forge for GitLabForge {
 
     fn profile<'a>(&'a self, login: &'a str) -> BoxFuture<'a, Result<Option<Profile>, ForgeError>> {
         Box::pin(async move {
-            let encoded = percent_encoding::utf8_percent_encode(
-                login,
-                percent_encoding::NON_ALPHANUMERIC,
-            );
+            let encoded =
+                percent_encoding::utf8_percent_encode(login, percent_encoding::NON_ALPHANUMERIC);
             let users: Vec<GitLabUser> = self
                 .http
                 .get_json(&format!("{}/users?username={encoded}", self.api_base))
@@ -275,8 +276,10 @@ impl Forge for GitLabForge {
     ) -> BoxFuture<'a, Result<PullRequestOverview, ForgeError>> {
         Box::pin(async move {
             let mr = self.fetch_mr_raw(key).await?;
-            let approvals_url =
-                self.project_url(&key.repo, &format!("/merge_requests/{}/approvals", key.number));
+            let approvals_url = self.project_url(
+                &key.repo,
+                &format!("/merge_requests/{}/approvals", key.number),
+            );
             let approvals: Option<GitLabApprovals> = self.http.get_json(&approvals_url).await.ok();
             let checks = self
                 .fetch_checks(key, mr.sha.as_deref().unwrap_or(""))
@@ -298,10 +301,8 @@ impl Forge for GitLabForge {
         _etag: Option<&'a str>,
     ) -> BoxFuture<'a, Result<Conditional<Option<PullRequest>>, ForgeError>> {
         Box::pin(async move {
-            let encoded_branch = percent_encoding::utf8_percent_encode(
-                branch,
-                percent_encoding::NON_ALPHANUMERIC,
-            );
+            let encoded_branch =
+                percent_encoding::utf8_percent_encode(branch, percent_encoding::NON_ALPHANUMERIC);
             let url = self.project_url(
                 repo,
                 &format!("/merge_requests?source_branch={encoded_branch}&state=all&per_page=5"),
@@ -346,8 +347,7 @@ impl Forge for GitLabForge {
         opts: MergeOptions,
     ) -> BoxFuture<'a, Result<MergeResult, ForgeError>> {
         Box::pin(async move {
-            let url =
-                self.project_url(&key.repo, &format!("/merge_requests/{}/merge", key.number));
+            let url = self.project_url(&key.repo, &format!("/merge_requests/{}/merge", key.number));
             let mut payload = serde_json::json!({
                 "sha": opts.head_sha,
                 "squash": matches!(opts.method, MergeMethod::Squash),
@@ -537,7 +537,10 @@ impl Forge for GitLabForge {
     ) -> BoxFuture<'a, Result<PostedComment, ForgeError>> {
         Box::pin(async move {
             let fallback_refs = if draft.anchor.diff_refs.is_none() {
-                self.fetch_mr_raw(key).await.ok().and_then(|mr| mr.diff_refs)
+                self.fetch_mr_raw(key)
+                    .await
+                    .ok()
+                    .and_then(|mr| mr.diff_refs)
             } else {
                 None
             };
@@ -558,10 +561,7 @@ impl Forge for GitLabForge {
                 .await?;
             let note = disc.notes.into_iter().next();
             Ok(PostedComment {
-                id: RemoteId::new(format!(
-                    "gl:note:{}",
-                    note.as_ref().map_or(0, |n| n.id)
-                )),
+                id: RemoteId::new(format!("gl:note:{}", note.as_ref().map_or(0, |n| n.id))),
                 discussion_id: Some(RemoteId::new(format!("gl:disc:{}", disc.id))),
                 body: note.map(|n| n.body).unwrap_or(draft.body),
                 html_url: None,
@@ -640,7 +640,10 @@ impl Forge for GitLabForge {
         })
     }
 
-    fn delete_comment<'a>(&'a self, target: &'a CommentRef) -> BoxFuture<'a, Result<(), ForgeError>> {
+    fn delete_comment<'a>(
+        &'a self,
+        target: &'a CommentRef,
+    ) -> BoxFuture<'a, Result<(), ForgeError>> {
         Box::pin(async move {
             let note_id = self.strip_prefix(&target.comment_id);
             let suffix = match target.subject.kind {
@@ -688,7 +691,10 @@ impl Forge for GitLabForge {
     ) -> BoxFuture<'a, Result<(), ForgeError>> {
         Box::pin(async move {
             let fallback_refs = if review.comments.iter().any(|c| c.anchor.diff_refs.is_none()) {
-                self.fetch_mr_raw(key).await.ok().and_then(|mr| mr.diff_refs)
+                self.fetch_mr_raw(key)
+                    .await
+                    .ok()
+                    .and_then(|mr| mr.diff_refs)
             } else {
                 None
             };
@@ -707,7 +713,11 @@ impl Forge for GitLabForge {
                         "note": draft.body,
                         "position": position,
                     });
-                    match self.http.post_json::<_, serde_json::Value>(&draft_url, &payload).await {
+                    match self
+                        .http
+                        .post_json::<_, serde_json::Value>(&draft_url, &payload)
+                        .await
+                    {
                         Ok(_) => {}
                         Err(ForgeError::NotFound(_)) if idx == 0 => {
                             used_drafts = false;
@@ -732,7 +742,12 @@ impl Forge for GitLabForge {
             }
 
             // 2. Post summary comment if provided.
-            if let Some(body) = review.body.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(body) = review
+                .body
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
                 self.create_conversation_comment(key, body).await?;
             }
 
@@ -743,8 +758,9 @@ impl Forge for GitLabForge {
                         &key.repo,
                         &format!("/merge_requests/{}/approve", key.number),
                     );
-                    let bytes = serde_json::to_vec(&serde_json::json!({ "sha": review.commit_sha }))
-                        .map_err(|e| ForgeError::InvalidRequest(e.to_string()))?;
+                    let bytes =
+                        serde_json::to_vec(&serde_json::json!({ "sha": review.commit_sha }))
+                            .map_err(|e| ForgeError::InvalidRequest(e.to_string()))?;
                     self.http
                         .send(
                             Method::POST,
@@ -772,10 +788,7 @@ impl Forge for GitLabForge {
             } else {
                 query.limit.min(100)
             };
-            let mut params = vec![
-                format!("page={page}"),
-                format!("per_page={per_page}"),
-            ];
+            let mut params = vec![format!("page={page}"), format!("per_page={per_page}")];
             match query.state {
                 Some(FilterState::Open) => params.push("state=opened".into()),
                 Some(FilterState::Closed) => params.push("state=closed".into()),
@@ -798,11 +811,14 @@ impl Forge for GitLabForge {
                 }
                 Involvement::MentioningMe => params.push("scope=all".into()),
             }
-            if let Some(text) = query.text.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                let enc = percent_encoding::utf8_percent_encode(
-                    text,
-                    percent_encoding::NON_ALPHANUMERIC,
-                );
+            if let Some(text) = query
+                .text
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                let enc =
+                    percent_encoding::utf8_percent_encode(text, percent_encoding::NON_ALPHANUMERIC);
                 params.push(format!("search={enc}"));
             }
             let qs = params.join("&");
@@ -813,7 +829,10 @@ impl Forge for GitLabForge {
                     repo.canonical(),
                 )
             } else {
-                (format!("{}/merge_requests?{qs}", self.api_base), String::new())
+                (
+                    format!("{}/merge_requests?{qs}", self.api_base),
+                    String::new(),
+                )
             };
             let mrs: Vec<GitLabMergeRequest> = self.http.get_json(&url).await?;
             let count = mrs.len() as u64;
@@ -875,7 +894,10 @@ impl NotificationForge for GitLabForge {
         Box::pin(async move {
             let todos: Vec<GitLabTodo> = self
                 .http
-                .get_json(&format!("{}/todos?state=pending&per_page=100", self.api_base))
+                .get_json(&format!(
+                    "{}/todos?state=pending&per_page=100",
+                    self.api_base
+                ))
                 .await?;
             // GitLab can emit multiple pending To-Do rows for the same MR
             // (e.g. mention + review_requested). Keep the newest row per target.
@@ -1073,8 +1095,8 @@ impl ReactionForge for GitLabForge {
                                 .is_some_and(|u| u.username.eq_ignore_ascii_case(v))
                         })
                 }) {
-                    let del_url =
-                        self.project_url(&target.subject.repo, &format!("{base_suffix}/{}", mine.id));
+                    let del_url = self
+                        .project_url(&target.subject.repo, &format!("{base_suffix}/{}", mine.id));
                     self.http.send(Method::DELETE, &del_url, None, &[]).await?;
                 }
             }

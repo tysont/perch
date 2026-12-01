@@ -55,13 +55,18 @@ pub(super) fn groups(page: &Page) -> Vec<Group> {
                 );
                 let page_c = page.clone();
                 let key = format!("agent-provider-{id}");
-                Row::new(key, format!("[agent.providers.{id}]"), move || desc.clone(), move || {
-                    super::controls::open_in_editor_button(
-                        page_c.clone(),
-                        "settings-agent-provider-open-config",
-                    )
-                    .into_any()
-                })
+                Row::new(
+                    key,
+                    format!("[agent.providers.{id}]"),
+                    move || desc.clone(),
+                    move || {
+                        super::controls::open_in_editor_button(
+                            page_c.clone(),
+                            "settings-agent-provider-open-config",
+                        )
+                        .into_any()
+                    },
+                )
                 .keywords(&["provider", "acp", "gateway", "http", "pi"])
             })
             .collect();

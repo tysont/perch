@@ -4,7 +4,9 @@
 
 use std::time::Duration;
 
-use http::header::{HeaderName, HeaderValue, ACCEPT, AUTHORIZATION, CONTENT_TYPE, LOCATION, RETRY_AFTER};
+use http::header::{
+    HeaderName, HeaderValue, ACCEPT, AUTHORIZATION, CONTENT_TYPE, LOCATION, RETRY_AFTER,
+};
 use http::{Method, StatusCode};
 use perch_core::{ForgeConfig, ForgeId, ForgeTlsConfig};
 use reqwest::redirect::Policy;
@@ -282,10 +284,7 @@ fn build_reqwest_client(tls: Option<&ForgeTlsConfig>) -> Result<reqwest::Client,
         }
         if let (Some(cert_path), Some(key_path)) = (&tls.client_cert, &tls.client_key) {
             let mut combined = std::fs::read(cert_path).map_err(|e| {
-                ForgeError::InvalidRequest(format!(
-                    "read client_cert {}: {e}",
-                    cert_path.display()
-                ))
+                ForgeError::InvalidRequest(format!("read client_cert {}: {e}", cert_path.display()))
             })?;
             combined.push(b'\n');
             let key = std::fs::read(key_path).map_err(|e| {
@@ -327,13 +326,13 @@ fn is_sso_interception(resp: &HttpResponse, forge_host: &str, has_access_config:
         }
     }
 
-    if has_access_config && matches!(resp.status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN)
+    if has_access_config
+        && matches!(
+            resp.status,
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
+        )
     {
-        if let Some(ct) = resp
-            .headers
-            .get(CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
-        {
+        if let Some(ct) = resp.headers.get(CONTENT_TYPE).and_then(|v| v.to_str().ok()) {
             if ct.to_ascii_lowercase().contains("text/html") {
                 return true;
             }

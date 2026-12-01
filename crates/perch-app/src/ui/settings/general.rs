@@ -70,10 +70,18 @@ fn source_forges_group(page: &Page) -> Group {
                 let desc = format!("[forge.providers.{id_str}] · {status_str}");
                 let page_c = page.clone();
                 let key = format!("forge-provider-{id_str}");
-                Row::new(key, title, move || desc.clone(), move || {
-                    controls::open_in_editor_button(page_c.clone(), "settings-forge-open-config")
+                Row::new(
+                    key,
+                    title,
+                    move || desc.clone(),
+                    move || {
+                        controls::open_in_editor_button(
+                            page_c.clone(),
+                            "settings-forge-open-config",
+                        )
                         .into_any()
-                })
+                    },
+                )
                 .keywords(&["forge", "gitlab", "bitbucket", "github", "providers"])
             })
             .collect()

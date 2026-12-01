@@ -28,9 +28,7 @@ pub fn parse_remote_url(expected_host: &str, url: &str) -> Option<RepoKey> {
         url.split_once(':')?
     };
 
-    let without_user = authority
-        .rsplit_once('@')
-        .map_or(authority, |(_, h)| h);
+    let without_user = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
     let host = without_user
         .split_once(':')
         .map_or(without_user, |(h, _)| h);
@@ -54,7 +52,11 @@ pub fn web_url(host: &str, target: &WebUrlTarget) -> String {
         WebUrlTarget::Repo(r) => format!("https://{host}/{}", r.path()),
         WebUrlTarget::Subject(s) => match s.kind {
             ItemKind::PullRequest => {
-                format!("https://{host}/{}/-/merge_requests/{}", s.repo.path(), s.number)
+                format!(
+                    "https://{host}/{}/-/merge_requests/{}",
+                    s.repo.path(),
+                    s.number
+                )
             }
             ItemKind::Issue => {
                 format!("https://{host}/{}/-/issues/{}", s.repo.path(), s.number)

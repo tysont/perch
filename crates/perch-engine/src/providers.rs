@@ -22,8 +22,8 @@ pub fn build_agent_registry(config: &AgentConfig) -> ProviderRegistry {
                 let Some(binary) = entry.binary.as_deref().filter(|b| !b.is_empty()) else {
                     continue;
                 };
-                let provider: Arc<dyn AgentProvider> = Arc::new(AcpProvider::new(
-                    AcpProviderConfig {
+                let provider: Arc<dyn AgentProvider> =
+                    Arc::new(AcpProvider::new(AcpProviderConfig {
                         id: provider_id,
                         display_name: id.clone(),
                         binary: PathBuf::from(binary),
@@ -31,8 +31,7 @@ pub fn build_agent_registry(config: &AgentConfig) -> ProviderRegistry {
                         models: entry.models.clone(),
                         env_passthrough: entry.env_passthrough.clone(),
                         env: entry.env.clone(),
-                    },
-                ));
+                    }));
                 registry.register(provider);
             }
             "http_openai" | "http_anthropic" => {

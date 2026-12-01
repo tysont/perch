@@ -32,7 +32,12 @@ pub fn compile_search_query(query: &BrowseQuery) -> String {
         terms.push(format!("repo:{}", repo.path()));
     }
 
-    if let Some(text) = query.text.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(text) = query
+        .text
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         terms.push(text.to_string());
     }
 

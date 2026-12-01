@@ -51,13 +51,11 @@ fn print(id: &str) -> Result<bool, String> {
     if discussion.is_none() && item.subject.is_some() {
         eprintln!("note: nothing is cached for this item yet; open it in the app once");
     }
-    let (comments, events): (
-        Vec<perch_core::IssueComment>,
-        Vec<perch_core::PullEvent>,
-    ) = match (&item.issue(), &discussion) {
-        (Some(_), Some(d)) => (d.comments.clone(), d.events.clone()),
-        _ => Default::default(),
-    };
+    let (comments, events): (Vec<perch_core::IssueComment>, Vec<perch_core::PullEvent>) =
+        match (&item.issue(), &discussion) {
+            (Some(_), Some(d)) => (d.comments.clone(), d.events.clone()),
+            _ => Default::default(),
+        };
     let issue = item
         .issue()
         .map(|i| (i, comments.as_slice(), events.as_slice()));

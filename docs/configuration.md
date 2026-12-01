@@ -186,3 +186,78 @@ shell commands through Perch's approval controls. Perch disables project
 configuration, plugins and MCP servers for these sessions. When the model
 offers the selected effort variant, Perch uses it. Otherwise OpenCode uses
 the model's default.
+
+To keep your existing OpenCode provider and gateway configuration instead of
+Perch's isolated config directory, set `respect_user_config = true`:
+
+```toml
+[agent.opencode]
+respect_user_config = true
+```
+
+## Source forges (`[forge.providers.<id>]`)
+
+Perch connects to `github.com` by default. Add `[forge.providers.<id>]` tables
+to work with self-hosted GitLab, `gitlab.com`, Bitbucket Cloud, Bitbucket Data
+Center, or GitHub Enterprise alongside `github.com` in the same window.
+
+```toml
+[forge.providers.work-gitlab]
+kind = "gitlab"                     # github | gitlab | bitbucket_cloud | bitbucket_data_center
+host = "gitlab.internal.example"
+git_protocol = "ssh"                # ssh | https
+
+[forge.providers.work-gitlab.auth]
+token_env = ["GITLAB_TOKEN"]
+token_command = [
+  "sh",
+  "-c",
+  "glab api user --hostname gitlab.internal.example >/dev/null 2>&1; glab config get token --host gitlab.internal.example",
+]
+
+# Optional reverse-proxy / zero-trust access header (non-interactive, cached for ttl_secs)
+[forge.providers.work-gitlab.access]
+header_name = "cf-access-token"
+header_command = ["cloudflared", "access", "token", "-app", "https://gitlab.internal.example"]
+ttl_secs = 300
+
+# Optional custom CA bundle or mTLS client certificate
+# [forge.providers.work-gitlab.tls]
+# ca_cert = "~/.config/certs/corp-root.pem"
+# client_cert = "~/.config/certs/client.pem"
+# client_key = "~/.config/certs/client.key"
+
+[[repo]]
+forge = "work-gitlab"
+path = "org/group/subgroup/service" # arbitrary subgroup depth supported
+root = "~/Workspace/service"
+```
+
+## Agent providers and corporate AI gateways
+
+Symmetric with `[forge.providers.<id>]`, you can pass gateway environment
+variables and dynamic header commands to built-in CLIs, or declare custom
+`[agent.providers.<id>]` entries (for ACP-compatible agents or single-shot
+OpenAI/Anthropic-compatible HTTP gateways used by `summary_provider`).
+
+```toml
+[agent]
+summary_provider = "corp-http"
+env_passthrough = ["MY_GATEWAY_TOKEN"]
+
+[agent.env]
+ANTHROPIC_BASE_URL = "https://gateway.internal.example/anthropic"
+
+[agent.env_commands]
+ANTHROPIC_CUSTOM_HEADERS = ["my-access-helper", "--format", "headers"]
+
+[agent.providers.corp-http]
+adapter = "http_openai"             # acp | http_openai | http_anthropic
+base_url = "https://gateway.internal.example/v1"
+model = "claude-sonnet-4-6"
+token_env = ["MY_GATEWAY_TOKEN"]
+```
+
+Forge credentials (`GITHUB_TOKEN`, `GH_TOKEN`, `GITLAB_TOKEN`, and
+`PERCH_GIT_TOKEN`) remain unconditionally scrubbed from every agent subprocess,
+even if listed in `env_passthrough` or `env_commands`.

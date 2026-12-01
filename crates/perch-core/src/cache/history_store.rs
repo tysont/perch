@@ -3,8 +3,8 @@
 use rusqlite::{params, OptionalExtension};
 
 use super::{Cache, CacheError};
-use crate::history::HistorySubject;
 use crate::discussion::Discussion;
+use crate::history::HistorySubject;
 use crate::items::{Subject, SubjectKind};
 
 pub(super) const HISTORY_SCHEMA: &str = r#"

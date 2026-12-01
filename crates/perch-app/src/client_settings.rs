@@ -331,10 +331,7 @@ mod tests {
             config.display.zoom,
             Config::parse_text("").unwrap().display.zoom
         );
-        assert_eq!(
-            config.ui.appearance,
-            perch_core::config::Appearance::System
-        );
+        assert_eq!(config.ui.appearance, perch_core::config::Appearance::System);
         assert_eq!(config.remote.host(), Some("halo"));
         assert_eq!(
             merged.present,

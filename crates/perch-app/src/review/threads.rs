@@ -1489,11 +1489,15 @@ fn agent_picker(app: AppState, state: ReviewState) -> impl IntoView {
     let forge_label = move || {
         state
             .pull_request
-            .with(|pr| pr.as_ref().map(|p| app.forge_name_for_repo(&p.repo_full_name)))
+            .with(|pr| {
+                pr.as_ref()
+                    .map(|p| app.forge_name_for_repo(&p.repo_full_name))
+            })
             .or_else(|| {
-                state
-                    .issue
-                    .with(|i| i.as_ref().map(|issue| app.forge_name_for_repo(&issue.repo_full_name)))
+                state.issue.with(|i| {
+                    i.as_ref()
+                        .map(|issue| app.forge_name_for_repo(&issue.repo_full_name))
+                })
             })
             .unwrap_or("GitHub")
     };
@@ -4790,8 +4794,7 @@ mod tests {
         let root = TestRoot::new();
         let app = AppState::new();
         let state = ReviewState::new();
-        let mut item =
-            perch_core::Item::new("acme/repo", "2026-09-20T09:00:00Z".parse().unwrap());
+        let mut item = perch_core::Item::new("acme/repo", "2026-09-20T09:00:00Z".parse().unwrap());
         item.id = "item-1".into();
         state.item.set(Some(Arc::new(item)));
         state.open_composer(
@@ -4837,8 +4840,7 @@ mod tests {
         let root = TestRoot::new();
         let app = AppState::new();
         let state = ReviewState::new();
-        let mut item =
-            perch_core::Item::new("acme/repo", "2026-09-20T09:00:00Z".parse().unwrap());
+        let mut item = perch_core::Item::new("acme/repo", "2026-09-20T09:00:00Z".parse().unwrap());
         item.id = "item-1".into();
         state.item.set(Some(Arc::new(item)));
         state.open_composer(
@@ -4900,8 +4902,7 @@ mod tests {
         let root = TestRoot::new();
         let app = AppState::new();
         let state = ReviewState::new();
-        let mut item =
-            perch_core::Item::new("acme/repo", "2026-09-20T09:00:00Z".parse().unwrap());
+        let mut item = perch_core::Item::new("acme/repo", "2026-09-20T09:00:00Z".parse().unwrap());
         item.id = "item-1".into();
         item.checkout = Some(perch_core::ItemCheckout {
             branch: "chris/work".into(),
@@ -5011,8 +5012,7 @@ mod tests {
         let _root = TestRoot::new();
         let app = AppState::new();
         let state = ReviewState::new();
-        let mut item =
-            perch_core::Item::new("acme/repo", "2026-09-20T09:00:00Z".parse().unwrap());
+        let mut item = perch_core::Item::new("acme/repo", "2026-09-20T09:00:00Z".parse().unwrap());
         item.id = "item-1".into();
         item.checkout = Some(perch_core::ItemCheckout {
             branch: "chris/work".into(),
@@ -5717,8 +5717,7 @@ mod tests {
         let root = TestRoot::new();
         let app = AppState::new();
         let state = ReviewState::new();
-        let mut item =
-            perch_core::Item::new("acme/repo", "2026-09-20T09:00:00Z".parse().unwrap());
+        let mut item = perch_core::Item::new("acme/repo", "2026-09-20T09:00:00Z".parse().unwrap());
         item.id = "item-1".into();
         state.item.set(Some(Arc::new(item)));
         state.open_composer(
@@ -5802,8 +5801,7 @@ mod tests {
         app.window_width.set(800.0);
         app.window_height.set(400.0);
         let state = ReviewState::new();
-        let mut item =
-            perch_core::Item::new("acme/repo", "2026-09-20T09:00:00Z".parse().unwrap());
+        let mut item = perch_core::Item::new("acme/repo", "2026-09-20T09:00:00Z".parse().unwrap());
         item.id = "item-1".into();
         state.item.set(Some(Arc::new(item)));
         let comment = |id: u64, user: &str| perch_core::IssueComment {
@@ -6458,8 +6456,7 @@ mod tests {
         let app = AppState::new();
         app.agent.set(versioned_agent());
         let state = ReviewState::new();
-        let mut item =
-            perch_core::Item::new("acme/repo", "2026-09-20T09:00:00Z".parse().unwrap());
+        let mut item = perch_core::Item::new("acme/repo", "2026-09-20T09:00:00Z".parse().unwrap());
         item.id = "item-1".into();
         state.item.set(Some(Arc::new(item)));
         state.open_composer(
@@ -6543,8 +6540,7 @@ mod tests {
     /// The reader's question under the pull request, as `a` opens it.
     fn state_with_item() -> ReviewState {
         let state = ReviewState::new();
-        let mut item =
-            perch_core::Item::new("acme/repo", "2026-09-20T09:00:00Z".parse().unwrap());
+        let mut item = perch_core::Item::new("acme/repo", "2026-09-20T09:00:00Z".parse().unwrap());
         item.id = "item-1".into();
         state.item.set(Some(Arc::new(item)));
         state
@@ -8176,10 +8172,7 @@ mod tests {
         assert!(state.composer.get().is_none(), "the text went with it");
 
         state.open_composer(None, None, String::new(), sonnet_medium());
-        assert_eq!(
-            state.composer.get().unwrap().mode,
-            perch_core::RunMode::Ask
-        );
+        assert_eq!(state.composer.get().unwrap().mode, perch_core::RunMode::Ask);
     }
 
     fn issue() -> perch_core::Issue {
@@ -9666,8 +9659,7 @@ mod tests {
         let root = TestRoot::new();
         let app = AppState::new();
         let state = ReviewState::new();
-        let mut item =
-            perch_core::Item::new("acme/repo", "2026-09-20T09:00:00Z".parse().unwrap());
+        let mut item = perch_core::Item::new("acme/repo", "2026-09-20T09:00:00Z".parse().unwrap());
         item.id = "item-1".into();
         state.item.set(Some(Arc::new(item)));
         state.open_composer(

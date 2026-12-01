@@ -32,7 +32,13 @@ fn remote_urls_parse_nested_gitlab_and_bitbucket_paths() {
             "git@gitlab.internal.example:org/storage/r2/blob-gateway-worker.git",
             hosts,
         ),
-        Some(RepoKey::new("gitlab.internal.example", "org/storage/r2/blob-gateway-worker").unwrap())
+        Some(
+            RepoKey::new(
+                "gitlab.internal.example",
+                "org/storage/r2/blob-gateway-worker"
+            )
+            .unwrap()
+        )
     );
     assert_eq!(
         repo_key_from_remote(
@@ -104,14 +110,20 @@ async fn fetch_change_fetches_gitlab_merge_request_ref_and_sha_only_fallback() {
     std::fs::write(work.join("README.md"), "base\n").unwrap();
     git(&work, &["add", "."]);
     git(&work, &["commit", "-m", "base"]);
-    git(&work, &["remote", "add", "origin", remote.to_str().unwrap()]);
+    git(
+        &work,
+        &["remote", "add", "origin", remote.to_str().unwrap()],
+    );
     git(&work, &["push", "origin", "main"]);
 
     git(&work, &["checkout", "-b", "feat"]);
     std::fs::write(work.join("README.md"), "mr change\n").unwrap();
     git(&work, &["commit", "-am", "mr change"]);
     let mr_sha = git(&work, &["rev-parse", "HEAD"]);
-    git(&work, &["push", "origin", "HEAD:refs/merge-requests/42/head"]);
+    git(
+        &work,
+        &["push", "origin", "HEAD:refs/merge-requests/42/head"],
+    );
 
     git(&bare, &["init", "--bare"]);
     let preparer = Preparer::new(Store::new(dir.path().join("store")), None);
@@ -122,7 +134,10 @@ async fn fetch_change_fetches_gitlab_merge_request_ref_and_sha_only_fallback() {
         .fetch_change(&bare, remote.to_str().unwrap(), 42, &gl_spec, "main")
         .await
         .unwrap();
-    assert_eq!(git(&bare, &["rev-parse", "refs/perch/pull/42/head"]), mr_sha);
+    assert_eq!(
+        git(&bare, &["rev-parse", "refs/perch/pull/42/head"]),
+        mr_sha
+    );
 
     // Bitbucket Cloud SHA-only fallback (no primary_ref)
     let sha_spec = ChangeRefSpec::sha_only(&mr_sha);
@@ -130,5 +145,8 @@ async fn fetch_change_fetches_gitlab_merge_request_ref_and_sha_only_fallback() {
         .fetch_change(&bare, remote.to_str().unwrap(), 99, &sha_spec, "main")
         .await
         .unwrap();
-    assert_eq!(git(&bare, &["rev-parse", "refs/perch/pull/99/head"]), mr_sha);
+    assert_eq!(
+        git(&bare, &["rev-parse", "refs/perch/pull/99/head"]),
+        mr_sha
+    );
 }

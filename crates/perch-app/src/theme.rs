@@ -579,8 +579,7 @@ pub fn syntax_color(capture: usize) -> Color {
 }
 
 /// `[display]` from config.toml, set once at startup before any window.
-static DISPLAY: std::sync::OnceLock<perch_core::config::DisplayConfig> =
-    std::sync::OnceLock::new();
+static DISPLAY: std::sync::OnceLock<perch_core::config::DisplayConfig> = std::sync::OnceLock::new();
 
 pub fn set_display(display: perch_core::config::DisplayConfig) {
     let _ = DISPLAY.set(display);

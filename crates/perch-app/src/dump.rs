@@ -23,8 +23,8 @@
 
 use std::sync::Arc;
 
-use perch_git::{ChangeStatus, Preparer, RepoId, Row, Scope, Store};
 use perch_core::{Author, Cache, CommentMessage, CommentThread, ItemKind};
+use perch_git::{ChangeStatus, Preparer, RepoId, Row, Scope, Store};
 use perch_github::{resolve_token, GitHub};
 
 use crate::review::doc::{self, Card, Doc, DocRow, Reveals, Tint};

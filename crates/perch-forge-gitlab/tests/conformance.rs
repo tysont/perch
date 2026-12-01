@@ -9,9 +9,7 @@ use perch_core::{
     DiffRefs, ForgeAccessConfig, ForgeAuthConfig, ForgeConfig, ForgeId, ForgeKind, GitProtocol,
     ItemKind, RemoteId, RepoKey, Side, SubjectKey,
 };
-use perch_forge::{
-    DiffAnchor, Forge, InlineCommentDraft, ReviewSubmission, ReviewVerdict,
-};
+use perch_forge::{DiffAnchor, Forge, InlineCommentDraft, ReviewSubmission, ReviewVerdict};
 use perch_forge_conformance::{
     assert_capability_consistency, assert_core_read_contract, assert_url_and_identity_contract,
 };
@@ -171,7 +169,12 @@ async fn start_mock_gitlab(
             });
         }
     });
-    (format!("http://{addr}/api/v4"), approvals, bulk_publishes, task)
+    (
+        format!("http://{addr}/api/v4"),
+        approvals,
+        bulk_publishes,
+        task,
+    )
 }
 
 fn gitlab_config(api_url: String) -> ForgeConfig {

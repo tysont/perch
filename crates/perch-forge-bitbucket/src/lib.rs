@@ -141,7 +141,10 @@ impl Forge for BitbucketForge {
             return None;
         }
         // Data Center HTTPS/SSH URLs often carry a `/scm/` prefix before `PROJECT/repo`.
-        let cleaned = path.trim_start_matches('/').strip_prefix("scm/").unwrap_or(path);
+        let cleaned = path
+            .trim_start_matches('/')
+            .strip_prefix("scm/")
+            .unwrap_or(path);
         RepoKey::new(&self.host, cleaned).ok()
     }
 
@@ -162,7 +165,9 @@ impl Forge for BitbucketForge {
 
     fn web_url(&self, target: &WebUrlTarget) -> String {
         match (self.dialect, target) {
-            (Dialect::Cloud, WebUrlTarget::Repo(r)) => format!("https://{}/{}", self.host, r.path()),
+            (Dialect::Cloud, WebUrlTarget::Repo(r)) => {
+                format!("https://{}/{}", self.host, r.path())
+            }
             (Dialect::DataCenter, WebUrlTarget::Repo(r)) => {
                 if let Some((proj, slug)) = r.path().split_once('/') {
                     format!("https://{}/projects/{proj}/repos/{slug}", self.host)
@@ -198,7 +203,11 @@ impl Forge for BitbucketForge {
             }
             (_, WebUrlTarget::User(login)) => format!("https://{}/{login}", self.host),
             (_, WebUrlTarget::Pipeline { repo, id }) => {
-                format!("https://{}/{}/pipelines/results/{id}", self.host, repo.path())
+                format!(
+                    "https://{}/{}/pipelines/results/{id}",
+                    self.host,
+                    repo.path()
+                )
             }
         }
     }
@@ -249,7 +258,10 @@ impl Forge for BitbucketForge {
         Box::pin(async move {
             match self.dialect {
                 Dialect::Cloud => {
-                    let u: CloudUser = self.http.get_json(&format!("{}/user", self.api_base)).await?;
+                    let u: CloudUser = self
+                        .http
+                        .get_json(&format!("{}/user", self.api_base))
+                        .await?;
                     Ok(ViewerIdentity {
                         login: u.username.or(u.nickname).unwrap_or_default(),
                         name: u.display_name,
@@ -271,7 +283,10 @@ impl Forge for BitbucketForge {
         })
     }
 
-    fn profile<'a>(&'a self, _login: &'a str) -> BoxFuture<'a, Result<Option<Profile>, ForgeError>> {
+    fn profile<'a>(
+        &'a self,
+        _login: &'a str,
+    ) -> BoxFuture<'a, Result<Option<Profile>, ForgeError>> {
         Box::pin(async { Ok(None) })
     }
 
@@ -480,18 +495,16 @@ impl Forge for BitbucketForge {
             let body = match self.dialect {
                 Dialect::Cloud => {
                     let pr: CloudPr = self.http.get_json(&pr_url).await?;
-                    let page: CloudCommentsPage = self
-                        .http
-                        .get_json(&comments_url)
-                        .await
-                        .unwrap_or_default();
+                    let page: CloudCommentsPage =
+                        self.http.get_json(&comments_url).await.unwrap_or_default();
                     for c in page.values {
                         let author = c
                             .user
                             .and_then(|u| u.username.or(u.nickname))
                             .unwrap_or_default();
                         let text = c.content.map(|x| x.raw).unwrap_or_default();
-                        let created_at = parse_ts(c.created_on.as_deref()).unwrap_or_else(Timestamp::now);
+                        let created_at =
+                            parse_ts(c.created_on.as_deref()).unwrap_or_else(Timestamp::now);
                         if let Some(inline) = c.inline {
                             let is_left = inline.to.is_none() && inline.from.is_some();
                             let side = if is_left { Side::Left } else { Side::Right };
@@ -707,7 +720,10 @@ impl Forge for BitbucketForge {
         })
     }
 
-    fn delete_comment<'a>(&'a self, target: &'a CommentRef) -> BoxFuture<'a, Result<(), ForgeError>> {
+    fn delete_comment<'a>(
+        &'a self,
+        target: &'a CommentRef,
+    ) -> BoxFuture<'a, Result<(), ForgeError>> {
         Box::pin(async move {
             let id = self.strip_prefix(&target.comment_id);
             let url = format!(
@@ -733,7 +749,11 @@ impl Forge for BitbucketForge {
                 self.pr_base_url(&key.repo)?,
                 key.number
             );
-            let method = if resolved { Method::POST } else { Method::DELETE };
+            let method = if resolved {
+                Method::POST
+            } else {
+                Method::DELETE
+            };
             self.http.send(method, &url, None, &[]).await?;
             Ok(resolved)
         })
@@ -748,7 +768,12 @@ impl Forge for BitbucketForge {
             for draft in review.comments {
                 self.create_inline_comment(key, draft).await?;
             }
-            if let Some(body) = review.body.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(body) = review
+                .body
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
                 self.create_conversation_comment(key, body).await?;
             }
             let base = format!("{}/{}", self.pr_base_url(&key.repo)?, key.number);
@@ -971,19 +996,13 @@ impl CloudPr {
                 .as_ref()
                 .and_then(|s| s.commit.as_ref().map(|c| c.hash.clone()))
                 .unwrap_or_default(),
-            head_ref: self
-                .source
-                .map(|s| s.branch.name)
-                .unwrap_or_default(),
+            head_ref: self.source.map(|s| s.branch.name).unwrap_or_default(),
             base_sha: self
                 .destination
                 .as_ref()
                 .and_then(|d| d.commit.as_ref().map(|c| c.hash.clone()))
                 .unwrap_or_default(),
-            base_ref: self
-                .destination
-                .map(|d| d.branch.name)
-                .unwrap_or_default(),
+            base_ref: self.destination.map(|d| d.branch.name).unwrap_or_default(),
             draft: self.draft,
             merged,
             state,
@@ -1119,19 +1138,13 @@ impl DcPr {
                 .as_ref()
                 .map(|r| r.latest_commit.clone())
                 .unwrap_or_default(),
-            head_ref: self
-                .from_ref
-                .map(|r| r.display_id)
-                .unwrap_or_default(),
+            head_ref: self.from_ref.map(|r| r.display_id).unwrap_or_default(),
             base_sha: self
                 .to_ref
                 .as_ref()
                 .map(|r| r.latest_commit.clone())
                 .unwrap_or_default(),
-            base_ref: self
-                .to_ref
-                .map(|r| r.display_id)
-                .unwrap_or_default(),
+            base_ref: self.to_ref.map(|r| r.display_id).unwrap_or_default(),
             draft: self.draft,
             merged,
             state,

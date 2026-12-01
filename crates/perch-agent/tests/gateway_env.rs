@@ -25,16 +25,36 @@ fn env_passthrough_allows_gateway_tokens_but_never_forge_tokens() {
     assert!(is_scrubbed_env("AWS_SESSION_TOKEN"));
 
     // Passthrough permits explicitly allowlisted gateway tokens.
-    assert!(!is_scrubbed_env_with_passthrough("CF_AIG_TOKEN", &passthrough));
-    assert!(!is_scrubbed_env_with_passthrough("cf_aig_token", &passthrough));
-    assert!(!is_scrubbed_env_with_passthrough("LITELLM_API_KEY", &passthrough));
-    assert!(!is_scrubbed_env_with_passthrough("AWS_SESSION_TOKEN", &passthrough));
+    assert!(!is_scrubbed_env_with_passthrough(
+        "CF_AIG_TOKEN",
+        &passthrough
+    ));
+    assert!(!is_scrubbed_env_with_passthrough(
+        "cf_aig_token",
+        &passthrough
+    ));
+    assert!(!is_scrubbed_env_with_passthrough(
+        "LITELLM_API_KEY",
+        &passthrough
+    ));
+    assert!(!is_scrubbed_env_with_passthrough(
+        "AWS_SESSION_TOKEN",
+        &passthrough
+    ));
 
     // Unlisted secrets remain scrubbed.
-    assert!(is_scrubbed_env_with_passthrough("RANDOM_SECRET", &passthrough));
+    assert!(is_scrubbed_env_with_passthrough(
+        "RANDOM_SECRET",
+        &passthrough
+    ));
 
     // Forge tokens remain unconditionally scrubbed.
-    for tok in ["GITHUB_TOKEN", "GH_TOKEN", "GITLAB_TOKEN", "PERCH_GIT_TOKEN"] {
+    for tok in [
+        "GITHUB_TOKEN",
+        "GH_TOKEN",
+        "GITLAB_TOKEN",
+        "PERCH_GIT_TOKEN",
+    ] {
         assert!(is_hard_scrubbed_env(tok));
         assert!(is_scrubbed_env_with_passthrough(tok, &passthrough));
     }
@@ -50,7 +70,10 @@ async fn apply_agent_env_injects_non_secret_gateway_url_and_blocks_forge_tokens(
     extra.insert("GITLAB_TOKEN".into(), "should-never-appear".into());
 
     let mut cmd = Command::new("sh");
-    cmd.args(["-c", "printf '%s|%s' \"$ANTHROPIC_BASE_URL\" \"$GITLAB_TOKEN\""]);
+    cmd.args([
+        "-c",
+        "printf '%s|%s' \"$ANTHROPIC_BASE_URL\" \"$GITLAB_TOKEN\"",
+    ]);
     apply_agent_env(&mut cmd, &[], &extra);
 
     let out = cmd.output().await.unwrap();

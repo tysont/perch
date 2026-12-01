@@ -1997,8 +1997,8 @@ mod window {
     use floem::headless::{HeadlessHarness, TestRoot};
     use floem::prelude::*;
     use floem::reactive::{SignalGet, SignalUpdate, SignalWith};
-    use perch_git::{ChangeStatus, ChangedFile, TreeEntry};
     use perch_core::{Item, ItemCheckout};
+    use perch_git::{ChangeStatus, ChangedFile, TreeEntry};
 
     use super::{Pick, Section};
     use crate::review::model::{ItemTab, Phase, ReviewState};

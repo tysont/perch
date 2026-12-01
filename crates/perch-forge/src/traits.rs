@@ -249,7 +249,10 @@ pub trait Forge: Send + Sync {
         body: &'a str,
     ) -> BoxFuture<'a, Result<PostedComment, ForgeError>>;
 
-    fn delete_comment<'a>(&'a self, target: &'a CommentRef) -> BoxFuture<'a, Result<(), ForgeError>>;
+    fn delete_comment<'a>(
+        &'a self,
+        target: &'a CommentRef,
+    ) -> BoxFuture<'a, Result<(), ForgeError>>;
 
     fn set_discussion_resolved<'a>(
         &'a self,

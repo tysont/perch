@@ -34,11 +34,11 @@ use floem::views::{
     dyn_container, dyn_stack, Container, Decorators, Empty, Label, Overlay, Stack, Tooltip,
     TooltipClass, TooltipExt,
 };
-use perch_git::{LineStatus, Row};
 use perch_core::{
     Anchor, CommentThread, IssueComment, PullEvent, PullEventKind, ReactionGroup, ReactionKind,
     Review,
 };
+use perch_git::{LineStatus, Row};
 
 use crate::backend::Backend;
 use crate::icons::SidebarIcon;

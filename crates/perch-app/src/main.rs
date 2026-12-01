@@ -221,8 +221,7 @@ fn launch_hooks(
     }
 
     if let Some((repo, number)) = open_at_launch.clone() {
-        let navigation_id =
-            backend.open_subject(&repo, perch_core::ItemKind::PullRequest, number);
+        let navigation_id = backend.open_subject(&repo, perch_core::ItemKind::PullRequest, number);
         state.begin_open("Reading the pull request", navigation_id);
 
         // Optionally open a file once the checkout lands, so the

@@ -1572,11 +1572,7 @@ mod tests {
                 perch_core::ReviewIngestionState::Incomplete,
                 Some("\nthe printed findings array was invalid\nmore detail"),
             ),
-            attempt(
-                "codex",
-                perch_core::ReviewIngestionState::Incomplete,
-                None,
-            ),
+            attempt("codex", perch_core::ReviewIngestionState::Incomplete, None),
         ];
         assert_eq!(
             unread_summary(&review).as_deref(),

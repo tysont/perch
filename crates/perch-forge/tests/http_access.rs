@@ -80,14 +80,23 @@ async fn access_header_is_cached_and_sent_with_gitlab_private_token() {
     };
 
     let client = ForgeHttpClient::from_config(&cfg, TokenScheme::GitLabPrivateToken).unwrap();
-    let v1: serde_json::Value = client.get_json(&format!("{base}/api/v4/user")).await.unwrap();
-    let v2: serde_json::Value = client.get_json(&format!("{base}/api/v4/user")).await.unwrap();
+    let v1: serde_json::Value = client
+        .get_json(&format!("{base}/api/v4/user"))
+        .await
+        .unwrap();
+    let v2: serde_json::Value = client
+        .get_json(&format!("{base}/api/v4/user"))
+        .await
+        .unwrap();
     assert_eq!(v1["ok"], "hello");
     assert_eq!(v2["ok"], "hello");
     assert_eq!(seen_requests.load(Ordering::SeqCst), 2);
 
     // Command ran only once because the access header was cached for ttl_secs.
-    let runs = std::fs::read_to_string(&counter_path).unwrap().lines().count();
+    let runs = std::fs::read_to_string(&counter_path)
+        .unwrap()
+        .lines()
+        .count();
     assert_eq!(runs, 1);
     server.abort();
 }
@@ -121,7 +130,9 @@ async fn sso_redirect_invalidates_cached_access_header_and_surfaces_access_expir
             header_command: vec!["sh".into(), "-c".into(), script],
             headers_json_command: vec![],
             ttl_secs: 300,
-            remediation: Some("Run `cloudflared access login https://gitlab.internal.example`".into()),
+            remediation: Some(
+                "Run `cloudflared access login https://gitlab.internal.example`".into(),
+            ),
         }),
         tls: None,
     };
@@ -145,7 +156,10 @@ async fn sso_redirect_invalidates_cached_access_header_and_surfaces_access_expir
     }
 
     // Initial fetch + one refresh retry = 2 executions.
-    let runs = std::fs::read_to_string(&counter_path).unwrap().lines().count();
+    let runs = std::fs::read_to_string(&counter_path)
+        .unwrap()
+        .lines()
+        .count();
     assert_eq!(runs, 2);
     server.abort();
 }
@@ -178,7 +192,10 @@ async fn hanging_access_command_times_out_cleanly() {
         .get_json::<serde_json::Value>("http://127.0.0.1:1/api/v4/user")
         .await
         .unwrap_err();
-    assert!(err.is_access_expired(), "expected AccessExpired, got {err:?}");
+    assert!(
+        err.is_access_expired(),
+        "expected AccessExpired, got {err:?}"
+    );
 }
 
 #[tokio::test]

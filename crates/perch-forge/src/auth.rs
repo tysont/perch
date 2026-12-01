@@ -230,7 +230,10 @@ impl AccessHeaderProvider {
             if value.is_empty() {
                 return Err(self.expired_error());
             }
-            return Ok(vec![(name.to_string(), SecretString::new(value.to_string()))]);
+            return Ok(vec![(
+                name.to_string(),
+                SecretString::new(value.to_string()),
+            )]);
         }
 
         Ok(Vec::new())

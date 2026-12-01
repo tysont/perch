@@ -20,11 +20,12 @@ impl ForgeRegistry {
 
     /// Register a forge instance. Replaces any existing entry with the same id.
     pub fn register(&mut self, forge: Arc<dyn Forge>) {
-        if let Some(slot) = self
-            .forges
-            .iter_mut()
-            .find(|existing| existing.id().as_str().eq_ignore_ascii_case(forge.id().as_str()))
-        {
+        if let Some(slot) = self.forges.iter_mut().find(|existing| {
+            existing
+                .id()
+                .as_str()
+                .eq_ignore_ascii_case(forge.id().as_str())
+        }) {
             *slot = forge;
         } else {
             self.forges.push(forge);
@@ -309,7 +310,10 @@ mod tests {
 
         assert_eq!(reg.len(), 2);
         assert_eq!(
-            reg.by_host("GITLAB.INTERNAL.EXAMPLE").unwrap().id().as_str(),
+            reg.by_host("GITLAB.INTERNAL.EXAMPLE")
+                .unwrap()
+                .id()
+                .as_str(),
             "work-gitlab"
         );
 

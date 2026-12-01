@@ -342,8 +342,7 @@ pub struct AppState {
     pub description_rewrites: RwSignal<HashMap<String, crate::backend::DescriptionRewrite>>,
     /// Ordered persisted events for details the reader has opened. The first
     /// history page does not pull every transcript into memory.
-    pub agent_run_events:
-        RwSignal<HashMap<String, Arc<Vec<perch_core::comments::RunEventRecord>>>>,
+    pub agent_run_events: RwSignal<HashMap<String, Arc<Vec<perch_core::comments::RunEventRecord>>>>,
     /// Per-detail pagination state. Event pages are retained only for runs
     /// the reader has opened, and fetched from newest toward oldest.
     pub agent_run_events_pages: RwSignal<HashMap<String, HistoryPage>>,
@@ -735,10 +734,7 @@ impl AppState {
     pub fn forge_name_for_repo(&self, repo_identity: &str) -> &'static str {
         let forges = self.forges.get_untracked();
         if let Some((host, _)) = repo_identity.split_once('/') {
-            if let Some(found) = forges
-                .iter()
-                .find(|f| f.host.eq_ignore_ascii_case(host))
-            {
+            if let Some(found) = forges.iter().find(|f| f.host.eq_ignore_ascii_case(host)) {
                 return match found.kind {
                     perch_core::ForgeKind::GitLab => "GitLab",
                     perch_core::ForgeKind::BitbucketCloud
@@ -790,10 +786,7 @@ impl AppState {
     pub fn forge_capabilities_for(&self, repo_identity: &str) -> perch_forge::ForgeCapabilities {
         let forges = self.forges.get_untracked();
         if let Some((host, _)) = repo_identity.split_once('/') {
-            if let Some(found) = forges
-                .iter()
-                .find(|f| f.host.eq_ignore_ascii_case(host))
-            {
+            if let Some(found) = forges.iter().find(|f| f.host.eq_ignore_ascii_case(host)) {
                 return found.capabilities;
             }
         }
@@ -1670,15 +1663,11 @@ impl AppState {
     /// comes from AgentRunUpdated.
     fn append_open_agent_event(&self, run_id: &str, event: &perch_agent::RunEvent) {
         let event = match event {
-            perch_agent::RunEvent::Started { session_id, model } => {
-                perch_core::RunEvent::Started {
-                    session_id: session_id.clone(),
-                    model: Some(model.clone()),
-                }
-            }
-            perch_agent::RunEvent::Text(text) => {
-                perch_core::RunEvent::Text { text: text.clone() }
-            }
+            perch_agent::RunEvent::Started { session_id, model } => perch_core::RunEvent::Started {
+                session_id: session_id.clone(),
+                model: Some(model.clone()),
+            },
+            perch_agent::RunEvent::Text(text) => perch_core::RunEvent::Text { text: text.clone() },
             perch_agent::RunEvent::Steered(text) => {
                 perch_core::RunEvent::SteerLanded { text: text.clone() }
             }
@@ -4625,9 +4614,7 @@ fn hit_key(hit: &perch_core::SearchHit) -> (String, u64) {
 }
 
 /// Activity as the backend sends it, by item.
-fn by_item(
-    activity: Vec<perch_core::ItemActivity>,
-) -> HashMap<String, perch_core::ItemActivity> {
+fn by_item(activity: Vec<perch_core::ItemActivity>) -> HashMap<String, perch_core::ItemActivity> {
     activity
         .into_iter()
         .map(|a| (a.item_id.clone(), a))

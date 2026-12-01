@@ -31,6 +31,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio::sync::watch;
 use tokio::sync::Notify;
 
+pub use acp_provider::{AcpProvider, AcpProviderConfig};
 pub use codex::CodexParser;
 pub use discover::{
     claude_fast_models, codex_catalog, codex_default_model, find_binary, gemini_catalog,
@@ -41,7 +42,6 @@ pub use gemini::{
     read_only_settings as gemini_read_only_settings, GeminiParser,
     CONFIG_DIRS as GEMINI_CONFIG_DIRS,
 };
-pub use acp_provider::{AcpProvider, AcpProviderConfig};
 pub use http_completion::{HttpCompletionConfig, HttpCompletionProvider, HttpDialect};
 pub use interactive::{ApprovalKind, ApprovalRequest, Decision};
 use interactive::{ClaudeHost, CodexServer, CodexThread, Conversation};
@@ -1200,7 +1200,8 @@ static BACKEND_ENVS: std::sync::OnceLock<
     std::sync::RwLock<std::collections::HashMap<Backend, AgentEnvConfig>>,
 > = std::sync::OnceLock::new();
 
-fn backend_envs() -> &'static std::sync::RwLock<std::collections::HashMap<Backend, AgentEnvConfig>> {
+fn backend_envs() -> &'static std::sync::RwLock<std::collections::HashMap<Backend, AgentEnvConfig>>
+{
     BACKEND_ENVS.get_or_init(|| std::sync::RwLock::new(std::collections::HashMap::new()))
 }
 

@@ -10,9 +10,9 @@
 use std::path::Path;
 use std::time::Duration;
 
+use perch_core::{Cache, Item};
 use perch_git::cmd::Git;
 use perch_git::{changed_files, Scope};
-use perch_core::{Cache, Item};
 
 pub fn run(args: &[String]) {
     let (Some(id), Some(scope)) = (args.first(), args.get(1)) else {

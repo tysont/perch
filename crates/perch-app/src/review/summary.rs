@@ -6260,17 +6260,15 @@ pub(crate) mod tests {
             reactions: Default::default(),
             viewer_can_update: false,
         };
-        state
-            .discussion
-            .set(Some(Arc::new(perch_core::Discussion {
-                reviews: vec![
-                    review(1, "ann", "CHANGES_REQUESTED", "2026-09-20T09:00:00Z"),
-                    review(2, "ann", "APPROVED", "2026-09-20T10:00:00Z"),
-                    review(3, "bob", "APPROVED", "2026-09-20T10:30:00Z"),
-                    review(4, "bob", "COMMENTED", "2026-09-20T11:00:00Z"),
-                ],
-                ..Default::default()
-            })));
+        state.discussion.set(Some(Arc::new(perch_core::Discussion {
+            reviews: vec![
+                review(1, "ann", "CHANGES_REQUESTED", "2026-09-20T09:00:00Z"),
+                review(2, "ann", "APPROVED", "2026-09-20T10:00:00Z"),
+                review(3, "bob", "APPROVED", "2026-09-20T10:30:00Z"),
+                review(4, "bob", "COMMENTED", "2026-09-20T11:00:00Z"),
+            ],
+            ..Default::default()
+        })));
         let reviewers = github_data(app, state).reviewers;
         let verdict = |login: &str| {
             reviewers
@@ -6509,12 +6507,10 @@ pub(crate) mod tests {
     #[test]
     fn the_description_is_set_as_a_document() {
         let (mut harness, _, state) = pull_request_harness();
-        state
-            .discussion
-            .set(Some(Arc::new(perch_core::Discussion {
-                body: "## Summary\n\n## Changes".into(),
-                ..Default::default()
-            })));
+        state.discussion.set(Some(Arc::new(perch_core::Discussion {
+            body: "## Summary\n\n## Changes".into(),
+            ..Default::default()
+        })));
         harness.rebuild();
         harness.paint();
         let description = named(harness.root_id(), "card:description").expect("no description");
@@ -6548,12 +6544,10 @@ pub(crate) mod tests {
         use floem::style::Background;
 
         let (mut harness, _, state) = pull_request_harness();
-        state
-            .discussion
-            .set(Some(Arc::new(perch_core::Discussion {
-                body: "A paragraph long enough to wrap. ".repeat(200),
-                ..Default::default()
-            })));
+        state.discussion.set(Some(Arc::new(perch_core::Discussion {
+            body: "A paragraph long enough to wrap. ".repeat(200),
+            ..Default::default()
+        })));
         harness.rebuild();
         harness.paint();
         harness.rebuild();

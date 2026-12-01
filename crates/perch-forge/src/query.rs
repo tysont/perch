@@ -58,10 +58,7 @@ pub enum Conditional<T> {
     /// Server reported 304 Not Modified; cached state still holds.
     Unchanged,
     /// Fresh payload and optional validator/cursor to send next time.
-    Changed {
-        value: T,
-        validator: Option<String>,
-    },
+    Changed { value: T, validator: Option<String> },
 }
 
 /// Paginated browse response.

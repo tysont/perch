@@ -2,8 +2,8 @@
 //! app would build, so the builder and the parser can be checked without
 //! a window.
 
-use perch_engine::ask::{backend_for, discover, first_prompt, load_display, run_spec, PromptInput};
 use perch_core::Anchor;
+use perch_engine::ask::{backend_for, discover, first_prompt, load_display, run_spec, PromptInput};
 
 /// `perch --ask [--print-prompt] owner/repo#N [path:start-end] "question"`.
 ///
@@ -41,9 +41,9 @@ async fn ask(
     question: &str,
     print_only: bool,
 ) -> Result<(), String> {
-    use perch_git::{Preparer, RepoId, Store};
     use perch_core::config::{data_dir, home_dir};
     use perch_core::Side;
+    use perch_git::{Preparer, RepoId, Store};
     use perch_github::{resolve_token, GitHub};
 
     let (full_name, number) = target.split_once('#').ok_or("expected owner/repo#number")?;
@@ -191,8 +191,8 @@ async fn ask(
     let archive = discussion.as_ref().map(|d| {
         perch_engine::context::archive(d, target, &checkout.head_sha, &opener, checks.as_ref())
     });
-    let dir = perch_engine::context::root(&root)
-        .join(format!("ask-{}", perch_core::comments::new_id()));
+    let dir =
+        perch_engine::context::root(&root).join(format!("ask-{}", perch_core::comments::new_id()));
     let dir = match &archive {
         Some(archive) => match perch_engine::context::write_files(archive, &dir) {
             Ok(()) => Some(dir),

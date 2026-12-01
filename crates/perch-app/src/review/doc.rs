@@ -24,8 +24,8 @@
 
 use std::collections::BTreeSet;
 
-use perch_git::{DisplayBuffer, LineStatus, Row};
 use perch_core::{CommentThread, Side};
+use perch_git::{DisplayBuffer, LineStatus, Row};
 
 use crate::review::wrap;
 

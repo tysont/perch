@@ -5298,12 +5298,7 @@ mod window {
     /// A thread of the given message bodies, the reader's and the agent's
     /// in turn with no runs, on head lines `start` to `line` of the open
     /// file, one-based.
-    fn thread_with(
-        id: &str,
-        start: u32,
-        line: u32,
-        bodies: &[&str],
-    ) -> perch_core::CommentThread {
+    fn thread_with(id: &str, start: u32, line: u32, bodies: &[&str]) -> perch_core::CommentThread {
         use perch_core::{Anchor, Author, CommentMessage, CommentThread, Side, ThreadOrigin};
         let created_at = "2026-09-18T09:59:00Z".parse().unwrap();
         CommentThread {

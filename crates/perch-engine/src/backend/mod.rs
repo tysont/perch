@@ -4866,10 +4866,8 @@ async fn run(
     );
     let _ = hub.runs.set(run_manager.clone());
     sync_agent_envs(&config);
-    let (initial_registry, _) = crate::forges::build_registry(
-        &config,
-        session.as_ref().map(|s| s.github.clone()),
-    );
+    let (initial_registry, _) =
+        crate::forges::build_registry(&config, session.as_ref().map(|s| s.github.clone()));
     let ctx = Ctx {
         session: Arc::new(std::sync::RwLock::new(session)),
         forges: Arc::new(std::sync::RwLock::new(Arc::new(initial_registry))),
@@ -14409,7 +14407,9 @@ fn closable_pull_request(ctx: &Ctx, item_id: &str) -> Result<PullRequest, String
     if !pull_request.is_open() || pull_request.merged {
         return Err("This pull request is no longer open".into());
     }
-    if ctx.non_github_forge_for_repo(&pull_request.repo_full_name).is_none()
+    if ctx
+        .non_github_forge_for_repo(&pull_request.repo_full_name)
+        .is_none()
         && ctx.github().is_none()
     {
         return Err("GitHub is unavailable while Perch is offline".into());
@@ -17324,29 +17324,30 @@ async fn attach_pull_requests(ctx: &Ctx) -> bool {
                 checkout.branch
             );
             let etag = ctx.with_cache(|c| c.meta(&key).ok().flatten()).flatten();
-            let lookup: Result<perch_github::PullLookup, String> =
-                if let Some((forge, repo_key)) = ctx.non_github_forge_for_repo(&repo) {
-                    match forge
-                        .find_change_for_branch(&repo_key, &repo_key, &checkout.branch, etag.as_deref())
-                        .await
-                    {
-                        Ok(perch_forge::Conditional::Unchanged) => {
-                            Ok(perch_github::PullLookup::Unchanged)
-                        }
-                        Ok(perch_forge::Conditional::Changed { value, validator }) => {
-                            Ok(perch_github::PullLookup::Answer {
-                                pull: value.map(Box::new),
-                                etag: validator,
-                            })
-                        }
-                        Err(e) => Err(e.to_string()),
+            let lookup: Result<perch_github::PullLookup, String> = if let Some((forge, repo_key)) =
+                ctx.non_github_forge_for_repo(&repo)
+            {
+                match forge
+                    .find_change_for_branch(&repo_key, &repo_key, &checkout.branch, etag.as_deref())
+                    .await
+                {
+                    Ok(perch_forge::Conditional::Unchanged) => {
+                        Ok(perch_github::PullLookup::Unchanged)
                     }
-                } else {
-                    github
-                        .find_pull_for_branch(&repo, head_owner, &checkout.branch, etag.as_deref())
-                        .await
-                        .map_err(|e| e.to_string())
-                };
+                    Ok(perch_forge::Conditional::Changed { value, validator }) => {
+                        Ok(perch_github::PullLookup::Answer {
+                            pull: value.map(Box::new),
+                            etag: validator,
+                        })
+                    }
+                    Err(e) => Err(e.to_string()),
+                }
+            } else {
+                github
+                    .find_pull_for_branch(&repo, head_owner, &checkout.branch, etag.as_deref())
+                    .await
+                    .map_err(|e| e.to_string())
+            };
             match lookup {
                 Ok(perch_github::PullLookup::Unchanged) => {}
                 Ok(perch_github::PullLookup::Answer { pull, etag }) => {
@@ -17744,7 +17745,10 @@ async fn done_notifications(
             for forge in ctx.forges().iter() {
                 if forge.kind() == perch_core::ForgeKind::GitLab {
                     if let Some(notifs) = forge.notifications() {
-                        if let Err(e) = notifs.mark_done(&perch_core::RemoteId::new(&thread_id)).await {
+                        if let Err(e) = notifs
+                            .mark_done(&perch_core::RemoteId::new(&thread_id))
+                            .await
+                        {
                             tracing::warn!(thread = %thread_id, error = %e, "could not mark GitLab todo done");
                             ok = false;
                         }
@@ -18056,7 +18060,10 @@ async fn mark_read_on_github(ctx: &Ctx, github: &GitHub, thread_id: &str) {
         for forge in ctx.forges().iter() {
             if forge.kind() == perch_core::ForgeKind::GitLab {
                 if let Some(notifs) = forge.notifications() {
-                    if let Err(e) = notifs.mark_read(&perch_core::RemoteId::new(thread_id)).await {
+                    if let Err(e) = notifs
+                        .mark_read(&perch_core::RemoteId::new(thread_id))
+                        .await
+                    {
                         res = Err(e.to_string());
                     }
                 }

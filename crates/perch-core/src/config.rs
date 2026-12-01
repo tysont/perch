@@ -1677,10 +1677,7 @@ impl Config {
             })
             .collect();
 
-        if !out
-            .iter()
-            .any(|f| f.host.eq_ignore_ascii_case(GITHUB_COM))
-        {
+        if !out.iter().any(|f| f.host.eq_ignore_ascii_case(GITHUB_COM)) {
             out.insert(
                 0,
                 ForgeConfig {
@@ -1755,7 +1752,10 @@ impl Config {
     pub fn configured_hosts(&self) -> Vec<String> {
         let mut hosts = Vec::new();
         for f in self.resolved_forges() {
-            if !hosts.iter().any(|h: &String| h.eq_ignore_ascii_case(&f.host)) {
+            if !hosts
+                .iter()
+                .any(|h: &String| h.eq_ignore_ascii_case(&f.host))
+            {
                 hosts.push(f.host);
             }
         }
@@ -2198,11 +2198,7 @@ impl Config {
 /// A TOML error as one line, `line 3: expected ...`, for a notice or a
 /// banner. Both toml and toml_edit render a multi-line snippet, which reads
 /// badly anywhere but a terminal.
-pub fn toml_error_line(
-    text: &str,
-    span: Option<std::ops::Range<usize>>,
-    message: &str,
-) -> String {
+pub fn toml_error_line(text: &str, span: Option<std::ops::Range<usize>>, message: &str) -> String {
     let message = message.trim();
     match span {
         Some(span) => {
@@ -3568,7 +3564,13 @@ identity = "someone/else"
         );
         assert_eq!(
             config.repo[0].repo_key(&config),
-            Some(RepoKey::new("gitlab.internal.example", "org/storage/r2/blob-gateway-worker").unwrap())
+            Some(
+                RepoKey::new(
+                    "gitlab.internal.example",
+                    "org/storage/r2/blob-gateway-worker"
+                )
+                .unwrap()
+            )
         );
         assert_eq!(
             config.repo[1].repo_key(&config),
@@ -3626,11 +3628,18 @@ identity = "someone/else"
         .unwrap();
 
         assert!(config.warnings.is_empty(), "{:?}", config.warnings);
-        assert_eq!(config.agent.default_provider.as_deref(), Some("claude-corp"));
+        assert_eq!(
+            config.agent.default_provider.as_deref(),
+            Some("claude-corp")
+        );
         assert_eq!(config.agent.summary_provider.as_deref(), Some("corp-http"));
         assert_eq!(config.agent.env_passthrough, vec!["CF_AIG_TOKEN"]);
         assert_eq!(
-            config.agent.env.get("ANTHROPIC_BASE_URL").map(String::as_str),
+            config
+                .agent
+                .env
+                .get("ANTHROPIC_BASE_URL")
+                .map(String::as_str),
             Some("https://gateway.internal.example/anthropic")
         );
         assert!(config.agent.opencode.respect_user_config);
