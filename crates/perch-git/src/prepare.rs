@@ -1437,8 +1437,15 @@ impl Preparer {
         base_ref: &str,
         head_sha: Option<&str>,
     ) -> Result<(), Error> {
+        let is_gitlab = from.to_ascii_lowercase().contains("gitlab")
+            || bare.to_string_lossy().to_ascii_lowercase().contains("gitlab");
+        let primary_ref = if is_gitlab {
+            format!("refs/merge-requests/{number}/head")
+        } else {
+            format!("refs/pull/{number}/head")
+        };
         let spec = perch_core::ChangeRefSpec {
-            primary_ref: Some(format!("refs/pull/{number}/head")),
+            primary_ref: Some(primary_ref),
             fallback_sha: head_sha.unwrap_or_default().to_string(),
         };
         self.fetch_change(bare, from, number, &spec, base_ref).await

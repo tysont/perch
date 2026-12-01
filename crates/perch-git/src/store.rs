@@ -9,9 +9,12 @@ use std::path::{Path, PathBuf};
 
 use perch_core::{RepoKey, GITHUB_COM};
 
-/// A repository coordinate.
+/// A repository coordinate, supporting both legacy two-segment GitHub
+/// `owner/repo` names and canonical `<host>/<group>/[sub/.../]<repo>` names
+/// for self-hosted GitLab and Bitbucket.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct RepoId {
+    host: Option<String>,
     pub owner: String,
     pub repo: String,
 }
@@ -19,13 +22,32 @@ pub struct RepoId {
 impl RepoId {
     pub fn new(owner: impl Into<String>, repo: impl Into<String>) -> Self {
         Self {
+            host: None,
             owner: owner.into(),
             repo: repo.into(),
         }
     }
 
-    /// Parse `owner/repo`, as it appears in a notification.
+    /// Parse `owner/repo` (GitHub) or `<host>/<group>/[sub/.../]<repo>`
+    /// (GitLab, Bitbucket, GHE).
     pub fn parse(full_name: &str) -> Option<Self> {
+        if let Some((first, rest)) = full_name.split_once('/') {
+            if first.contains('.') && rest.contains('/') {
+                let key = RepoKey::parse_canonical(full_name).ok()?;
+                let ns = key.namespace()?.to_string();
+                let leaf = key.leaf_name().to_string();
+                let host = if key.host() == GITHUB_COM {
+                    None
+                } else {
+                    Some(key.host().to_string())
+                };
+                return Some(Self {
+                    host,
+                    owner: ns,
+                    repo: leaf,
+                });
+            }
+        }
         let (owner, repo) = full_name.split_once('/')?;
         if owner.is_empty() || repo.is_empty() || repo.contains('/') {
             return None;
@@ -33,12 +55,27 @@ impl RepoId {
         Some(Self::new(owner, repo))
     }
 
+    pub fn host(&self) -> Option<&str> {
+        self.host.as_deref()
+    }
+
+    pub fn repo_key(&self) -> Option<RepoKey> {
+        let host = self.host.as_deref().unwrap_or(GITHUB_COM);
+        RepoKey::new(host, &format!("{}/{}", self.owner, self.repo)).ok()
+    }
+
     pub fn full_name(&self) -> String {
-        format!("{}/{}", self.owner, self.repo)
+        match &self.host {
+            Some(host) => format!("{host}/{}/{}", self.owner, self.repo),
+            None => format!("{}/{}", self.owner, self.repo),
+        }
     }
 
     pub fn clone_url(&self) -> String {
-        format!("https://github.com/{}/{}.git", self.owner, self.repo)
+        match &self.host {
+            Some(host) => format!("git@{host}:{}/{}.git", self.owner, self.repo),
+            None => format!("https://github.com/{}/{}.git", self.owner, self.repo),
+        }
     }
 }
 
@@ -72,6 +109,11 @@ impl Store {
 
     /// Bare clone directory for a repository.
     pub fn bare_path(&self, id: &RepoId) -> PathBuf {
+        if id.host().is_some() {
+            if let Some(key) = id.repo_key() {
+                return self.bare_path_for_key(&key);
+            }
+        }
         self.root
             .join("repos")
             .join("github.com")
@@ -87,6 +129,11 @@ impl Store {
     /// beside a stale one. The `/` in a branch name becomes `-` so the whole
     /// key is one path segment.
     pub fn worktree_path(&self, id: &RepoId, branch: &str) -> PathBuf {
+        if id.host().is_some() {
+            if let Some(key) = id.repo_key() {
+                return self.worktree_path_for_key(&key, branch);
+            }
+        }
         self.worktrees_dir().join(format!(
             "{}__{}__{}",
             sanitize(&id.owner),
@@ -106,6 +153,11 @@ impl Store {
     /// cut from. One per repository, apart from the pull request worktrees
     /// so that neither the fortnight rule nor the archive code can see it.
     pub fn home_path(&self, id: &RepoId) -> PathBuf {
+        if id.host().is_some() {
+            if let Some(key) = id.repo_key() {
+                return self.home_path_for_key(&key);
+            }
+        }
         self.root
             .join("homes")
             .join(format!("{}__{}", sanitize(&id.owner), sanitize(&id.repo)))
