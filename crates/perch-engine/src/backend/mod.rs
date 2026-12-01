@@ -17527,6 +17527,23 @@ async fn done_notifications(
     let mut unseen = Vec::new();
     let mut rest = held.into_iter();
     while let Some((thread_id, marked)) = rest.next() {
+        if thread_id.starts_with("gl:todo:") {
+            let mut ok = true;
+            for forge in ctx.forges().iter() {
+                if forge.kind() == perch_core::ForgeKind::GitLab {
+                    if let Some(notifs) = forge.notifications() {
+                        if let Err(e) = notifs.mark_done(&perch_core::RemoteId::new(&thread_id)).await {
+                            tracing::warn!(thread = %thread_id, error = %e, "could not mark GitLab todo done");
+                            ok = false;
+                        }
+                    }
+                }
+            }
+            if !ok {
+                refused.push((thread_id, marked));
+            }
+            continue;
+        }
         let result = match &marked {
             // Perch held no revision of it, so there is none to compare.
             None => github.mark_thread_done(&thread_id).await,
@@ -17822,7 +17839,24 @@ async fn read_subject_notifications(ctx: &Ctx, repo_full_name: &str, kind: ItemK
 /// Ask GitHub to mark a thread read, one the caller has claimed, and
 /// follow its row when it has.
 async fn mark_read_on_github(ctx: &Ctx, github: &GitHub, thread_id: &str) {
-    let result = github.mark_thread_read(thread_id).await;
+    let result: Result<(), String> = if thread_id.starts_with("gl:todo:") {
+        let mut res = Ok(());
+        for forge in ctx.forges().iter() {
+            if forge.kind() == perch_core::ForgeKind::GitLab {
+                if let Some(notifs) = forge.notifications() {
+                    if let Err(e) = notifs.mark_read(&perch_core::RemoteId::new(thread_id)).await {
+                        res = Err(e.to_string());
+                    }
+                }
+            }
+        }
+        res
+    } else {
+        github
+            .mark_thread_read(thread_id)
+            .await
+            .map_err(|e| e.to_string())
+    };
     if let Ok(mut reading) = ctx.reading_notifications.lock() {
         reading.remove(thread_id);
     }

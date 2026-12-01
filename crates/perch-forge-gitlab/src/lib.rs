@@ -817,9 +817,10 @@ impl Forge for GitLabForge {
             };
             let mrs: Vec<GitLabMergeRequest> = self.http.get_json(&url).await?;
             let count = mrs.len() as u64;
+            let host = self.host.as_str();
             let hits = mrs
                 .into_iter()
-                .map(|m| m.into_search_hit(&default_repo))
+                .map(|m| m.into_search_hit(host, &default_repo))
                 .collect();
             Ok(BrowsePage {
                 hits,
@@ -876,9 +877,21 @@ impl NotificationForge for GitLabForge {
                 .http
                 .get_json(&format!("{}/todos?state=pending&per_page=100", self.api_base))
                 .await?;
+            // GitLab can emit multiple pending To-Do rows for the same MR
+            // (e.g. mention + review_requested). Keep the newest row per target.
+            let mut seen = std::collections::HashSet::new();
+            let host = self.host.as_str();
+            let threads = todos
+                .into_iter()
+                .filter(|t| {
+                    t.target_url.is_empty()
+                        || seen.insert((t.target_type.clone(), t.target_url.clone()))
+                })
+                .map(|t| t.into_thread(host))
+                .collect();
             Ok(Conditional::Changed {
                 value: NotificationPoll {
-                    threads: todos.into_iter().map(GitLabTodo::into_thread).collect(),
+                    threads,
                     cursor: None,
                     poll_interval_secs: None,
                 },

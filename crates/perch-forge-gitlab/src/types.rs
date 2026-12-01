@@ -153,11 +153,11 @@ impl GitLabMergeRequest {
         }
     }
 
-    pub fn into_search_hit(self, default_repo: &str) -> SearchHit {
+    pub fn into_search_hit(self, host: &str, default_repo: &str) -> SearchHit {
         let repo = self
             .references
             .as_ref()
-            .and_then(|r| r.full.split_once('!').map(|(p, _)| p.to_string()))
+            .and_then(|r| r.full.split_once('!').map(|(p, _)| format!("{host}/{p}")))
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| default_repo.to_string());
         let (author_login, author_avatar_url) = self
@@ -446,7 +446,7 @@ pub struct GitLabTodoTarget {
 }
 
 impl GitLabTodo {
-    pub fn into_thread(self) -> Thread {
+    pub fn into_thread(self, host: &str) -> Thread {
         let kind = match self.target_type.as_str() {
             "MergeRequest" => SubjectKind::PullRequest,
             "Issue" => SubjectKind::Issue,
@@ -459,10 +459,15 @@ impl GitLabTodo {
             "build_failed" | "unmergeable" => Reason::CiActivity,
             other => Reason::Other(other.to_string()),
         };
-        let repo_name = self
+        let raw_repo = self
             .project
             .map(|p| p.path_with_namespace)
             .unwrap_or_default();
+        let repo_name = if raw_repo.is_empty() || raw_repo.starts_with(&format!("{host}/")) {
+            raw_repo
+        } else {
+            format!("{host}/{raw_repo}")
+        };
         let title = self
             .target
             .as_ref()
