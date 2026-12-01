@@ -7,9 +7,11 @@
 mod codex;
 mod discover;
 mod gemini;
+pub mod http_completion;
 mod interactive;
 mod opencode;
 mod parse;
+pub mod provider;
 mod review;
 pub mod usage;
 
@@ -38,10 +40,15 @@ pub use gemini::{
     read_only_settings as gemini_read_only_settings, GeminiParser,
     CONFIG_DIRS as GEMINI_CONFIG_DIRS,
 };
+pub use http_completion::{HttpCompletionConfig, HttpCompletionProvider, HttpDialect};
 pub use interactive::{ApprovalKind, ApprovalRequest, Decision};
 use interactive::{ClaudeHost, CodexServer, CodexThread, Conversation};
 pub use opencode::{opencode_catalog, MIN_OPENCODE_VERSION};
 pub use parse::{parse_line, summarize_tool_call};
+pub use provider::{
+    AgentCapabilities, AgentProvider, ProviderDiscovery, ProviderError, ProviderFuture, ProviderId,
+    ProviderRegistry, SingleShotSpec,
+};
 pub use review::{
     assess_review_capability, detect_review_capability, extract_review, preserve_native_response,
     review_output_schema, review_verification_schema, CliVersion, EvidenceSpan, ReviewCapability,
