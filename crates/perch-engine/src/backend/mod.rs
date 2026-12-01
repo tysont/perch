@@ -4865,6 +4865,7 @@ async fn run(
         events.clone(),
     );
     let _ = hub.runs.set(run_manager.clone());
+    sync_agent_envs(&config);
     let (initial_registry, _) = crate::forges::build_registry(
         &config,
         session.as_ref().map(|s| s.github.clone()),
@@ -7612,6 +7613,7 @@ impl Ctx {
     /// Rebuild the multi-forge registry from the current `Config` and `Session`.
     pub(crate) fn refresh_forges(&self) -> Vec<perch_forge::ForgeSummary> {
         let config = self.config();
+        sync_agent_envs(&config);
         let github = self.github();
         let (registry, summaries) = crate::forges::build_registry(&config, github);
         *self
@@ -12878,6 +12880,27 @@ async fn set_reaction(ctx: &Ctx, item_id: &str, node_id: &str, kind: ReactionKin
 /// timeline then has the deletion, and a comment it refused to delete
 /// comes back where the view took it out. Offline, nothing can be read,
 /// and what was kept is shown again.
+fn sync_agent_envs(config: &Config) {
+    perch_agent::set_backend_env(
+        perch_agent::Backend::ClaudeCode,
+        perch_agent::AgentEnvConfig {
+            env_passthrough: config.agent.env_passthrough.clone(),
+            env: config.agent.env.clone(),
+            env_commands: config.agent.env_commands.clone(),
+            respect_user_config: false,
+        },
+    );
+    perch_agent::set_backend_env(
+        perch_agent::Backend::OpenCode,
+        perch_agent::AgentEnvConfig {
+            env_passthrough: config.agent.opencode.env_passthrough.clone(),
+            env: config.agent.opencode.env.clone(),
+            env_commands: config.agent.opencode.env_commands.clone(),
+            respect_user_config: config.agent.opencode.respect_user_config,
+        },
+    );
+}
+
 fn comment_kind_from_place(place: CommentPlace) -> perch_core::CommentKind {
     match place {
         CommentPlace::Conversation => perch_core::CommentKind::Conversation,

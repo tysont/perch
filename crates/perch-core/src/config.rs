@@ -301,6 +301,11 @@ pub struct AgentConfig {
     /// (for example `ANTHROPIC_BASE_URL`).
     #[serde(default)]
     pub env: BTreeMap<String, String>,
+    /// Non-interactive commands whose trimmed stdout is injected as the named
+    /// environment variable before each run (for example dynamic gateway auth
+    /// headers such as `ANTHROPIC_CUSTOM_HEADERS`).
+    #[serde(default)]
+    pub env_commands: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     pub codex: CodexConfig,
     #[serde(default)]
@@ -331,6 +336,7 @@ pub struct AgentProviderConfig {
     pub token_env: Vec<String>,
     pub env_passthrough: Vec<String>,
     pub env: BTreeMap<String, String>,
+    pub env_commands: BTreeMap<String, Vec<String>>,
 }
 
 /// The second backend. Absent from an old file is the usual case: the
@@ -417,6 +423,7 @@ pub struct OpenCodeConfig {
     pub respect_user_config: bool,
     pub env_passthrough: Vec<String>,
     pub env: BTreeMap<String, String>,
+    pub env_commands: BTreeMap<String, Vec<String>>,
 }
 
 impl Default for OpenCodeConfig {
@@ -430,6 +437,7 @@ impl Default for OpenCodeConfig {
             respect_user_config: false,
             env_passthrough: Vec::new(),
             env: BTreeMap::new(),
+            env_commands: BTreeMap::new(),
         }
     }
 }
@@ -495,6 +503,7 @@ impl Default for AgentConfig {
             summary_provider: None,
             env_passthrough: Vec::new(),
             env: BTreeMap::new(),
+            env_commands: BTreeMap::new(),
             codex: CodexConfig::default(),
             gemini: GeminiConfig::default(),
             opencode: OpenCodeConfig::default(),

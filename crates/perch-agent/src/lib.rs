@@ -59,7 +59,7 @@ pub use review::{
     MIN_CLAUDE_VERSION, REPORT_DELIMITER, REVIEW_ADAPTER_VERSION, REVIEW_OUTPUT_FORMAT_VERSION,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Backend {
     ClaudeCode,
     Codex,
@@ -1183,6 +1183,72 @@ pub fn is_scrubbed_env_with_passthrough(name: &str, passthrough: &[String]) -> b
 /// Drop every scrubbed variable from a command's inherited environment.
 fn scrub_env(command: &mut Command) {
     apply_agent_env(command, &[], &std::collections::BTreeMap::new());
+}
+
+/// Per-backend environment overrides applied whenever Perch spawns an agent
+/// CLI subprocess (for corporate AI gateways, custom base URLs, and dynamic
+/// header commands). Forge tokens remain unconditionally scrubbed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AgentEnvConfig {
+    pub env_passthrough: Vec<String>,
+    pub env: std::collections::BTreeMap<String, String>,
+    pub env_commands: std::collections::BTreeMap<String, Vec<String>>,
+    pub respect_user_config: bool,
+}
+
+static BACKEND_ENVS: std::sync::OnceLock<
+    std::sync::RwLock<std::collections::HashMap<Backend, AgentEnvConfig>>,
+> = std::sync::OnceLock::new();
+
+fn backend_envs() -> &'static std::sync::RwLock<std::collections::HashMap<Backend, AgentEnvConfig>> {
+    BACKEND_ENVS.get_or_init(|| std::sync::RwLock::new(std::collections::HashMap::new()))
+}
+
+/// Register per-backend gateway environment settings from `config.toml`.
+pub fn set_backend_env(backend: Backend, config: AgentEnvConfig) {
+    if let Ok(mut map) = backend_envs().write() {
+        map.insert(backend, config);
+    }
+}
+
+fn current_backend_env(backend: Backend) -> AgentEnvConfig {
+    backend_envs()
+        .read()
+        .ok()
+        .and_then(|map| map.get(&backend).cloned())
+        .unwrap_or_default()
+}
+
+/// Resolve `env_commands` non-interactively (null stdin, bounded timeout) and
+/// merge them with static `env` entries, skipping hard-scrubbed forge tokens.
+pub fn resolve_env_with_commands(
+    env: &std::collections::BTreeMap<String, String>,
+    env_commands: &std::collections::BTreeMap<String, Vec<String>>,
+) -> std::collections::BTreeMap<String, String> {
+    let mut merged = env.clone();
+    for (var, argv) in env_commands {
+        if is_hard_scrubbed_env(var) {
+            continue;
+        }
+        let Some((program, args)) = argv.split_first() else {
+            continue;
+        };
+        let out = std::process::Command::new(program)
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .output();
+        if let Ok(out) = out {
+            if out.status.success() {
+                let value = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                if !value.is_empty() {
+                    merged.insert(var.clone(), value);
+                }
+            }
+        }
+    }
+    merged
 }
 
 /// Scrub sensitive variables while honoring explicit `passthrough` names and
@@ -2505,7 +2571,9 @@ impl Run {
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .kill_on_drop(true);
-        scrub_env(&mut command);
+        let env_cfg = current_backend_env(backend);
+        let merged_env = resolve_env_with_commands(&env_cfg.env, &env_cfg.env_commands);
+        apply_agent_env(&mut command, &env_cfg.env_passthrough, &merged_env);
         if let (Backend::OpenCode, Some(Conversation::Acp(client))) = (backend, &conversation) {
             opencode::configure(
                 &mut command,
