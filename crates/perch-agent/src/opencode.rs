@@ -169,8 +169,25 @@ pub(crate) fn configure(
     external_reads: &[PathBuf],
     read_only: &[PathBuf],
 ) -> Result<(), String> {
+    configure_with_user_config(command, work, external_reads, read_only, false)
+}
+
+pub(crate) fn configure_with_user_config(
+    command: &mut Command,
+    work: bool,
+    external_reads: &[PathBuf],
+    read_only: &[PathBuf],
+    respect_user_config: bool,
+) -> Result<(), String> {
     let home = perch_home()?;
-    configure_in(command, &home, work, external_reads, read_only)
+    configure_in_with_user_config(
+        command,
+        &home,
+        work,
+        external_reads,
+        read_only,
+        respect_user_config,
+    )
 }
 
 fn configure_in(

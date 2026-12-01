@@ -2575,11 +2575,12 @@ impl Run {
         let merged_env = resolve_env_with_commands(&env_cfg.env, &env_cfg.env_commands);
         apply_agent_env(&mut command, &env_cfg.env_passthrough, &merged_env);
         if let (Backend::OpenCode, Some(Conversation::Acp(client))) = (backend, &conversation) {
-            opencode::configure(
+            opencode::configure_with_user_config(
                 &mut command,
                 client.opencode_work(),
                 &external_reads,
                 client.read_only_dirs(),
+                env_cfg.respect_user_config,
             )
             .map_err(Error::Refused)?;
         }
