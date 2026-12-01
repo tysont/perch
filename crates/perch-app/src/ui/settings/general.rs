@@ -126,7 +126,7 @@ fn poll_interval(page: &Page) -> Row {
         "poll-interval",
         "Refresh interval",
         || {
-            "How often Perch checks GitHub for changes. GitHub may request a longer interval."
+            "How often Perch checks your forges for changes. A forge may request a longer interval."
                 .to_string()
         },
         control,

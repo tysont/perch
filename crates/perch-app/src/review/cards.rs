@@ -470,12 +470,19 @@ pub(crate) fn more_button(hovered: RwSignal<bool>, more: More) -> impl IntoView 
         }
         if !url.is_empty() {
             let (copy, open) = (url.clone(), url.clone());
+            let open_label = if url.to_ascii_lowercase().contains("gitlab") {
+                "Open on GitLab"
+            } else if url.to_ascii_lowercase().contains("bitbucket") {
+                "Open on Bitbucket"
+            } else {
+                "Open on GitHub"
+            };
             menu = menu
                 .item("Copy Link", |item| {
                     item.icon(SidebarIcon::Link)
                         .action(move || copy_to_clipboard(copy.clone()))
                 })
-                .item("Open on GitHub", |item| {
+                .item(open_label, |item| {
                     item.icon(SidebarIcon::External)
                         .action(move || open_in_browser(&open))
                 });

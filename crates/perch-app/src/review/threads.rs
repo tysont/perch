@@ -2282,7 +2282,7 @@ pub(crate) fn local_chip(shown: bool) -> floem::AnyView {
             None,
         )
         .style(|s| s.margin_left(8.0)),
-        "This thread is on this machine and is not on GitHub.".to_string(),
+        "This thread is on this machine and has not been posted.".to_string(),
     )
     .into_any()
 }

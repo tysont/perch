@@ -730,6 +730,60 @@ impl AppState {
         hosts
     }
 
+    /// Human-readable forge name (`"GitLab"`, `"Bitbucket"`, or `"GitHub"`)
+    /// for a repository identity.
+    pub fn forge_name_for_repo(&self, repo_identity: &str) -> &'static str {
+        let forges = self.forges.get_untracked();
+        if let Some((host, _)) = repo_identity.split_once('/') {
+            if let Some(found) = forges
+                .iter()
+                .find(|f| f.host.eq_ignore_ascii_case(host))
+            {
+                return match found.kind {
+                    perch_core::ForgeKind::GitLab => "GitLab",
+                    perch_core::ForgeKind::BitbucketCloud
+                    | perch_core::ForgeKind::BitbucketDataCenter => "Bitbucket",
+                    perch_core::ForgeKind::GitHub | perch_core::ForgeKind::Local => "GitHub",
+                };
+            }
+            let lower = host.to_ascii_lowercase();
+            if lower.contains("gitlab") {
+                return "GitLab";
+            }
+            if lower.contains("bitbucket") {
+                return "Bitbucket";
+            }
+        }
+        "GitHub"
+    }
+
+    /// Human-readable forge name derived from a browser URL.
+    pub fn forge_name_for_url(&self, url: &str) -> &'static str {
+        let lower = url.to_ascii_lowercase();
+        let rest = lower
+            .strip_prefix("https://")
+            .or_else(|| lower.strip_prefix("http://"))
+            .unwrap_or(&lower);
+        let host = rest.split('/').next().unwrap_or("");
+        for forge in self.forges.get_untracked() {
+            if forge.host.eq_ignore_ascii_case(host) {
+                return match forge.kind {
+                    perch_core::ForgeKind::GitLab => "GitLab",
+                    perch_core::ForgeKind::BitbucketCloud
+                    | perch_core::ForgeKind::BitbucketDataCenter => "Bitbucket",
+                    perch_core::ForgeKind::GitHub | perch_core::ForgeKind::Local => "GitHub",
+                };
+            }
+        }
+        if host.contains("gitlab") {
+            "GitLab"
+        } else if host.contains("bitbucket") {
+            "Bitbucket"
+        } else {
+            "GitHub"
+        }
+    }
+
     /// Advertised `ForgeCapabilities` for the forge owning `repo_identity`.
     #[allow(dead_code)]
     pub fn forge_capabilities_for(&self, repo_identity: &str) -> perch_forge::ForgeCapabilities {

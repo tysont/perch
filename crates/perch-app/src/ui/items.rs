@@ -492,13 +492,14 @@ pub fn item_menu(state: AppState, backend: Rc<Backend>, item: Item) -> Menu {
     let github_url = github_url(&item);
     let pinned = item.is_pinned();
 
+    let forge_label = state.forge_name_for_repo(&item.repo_full_name);
     let mut menu = Menu::new().submenu("Open in", {
         let path = path.clone();
         let github_url = github_url.clone();
         move |sub| {
             let (reveal, terminal, copy) = (path.clone(), path.clone(), path.clone());
             sub.icon(SidebarIcon::ArrowUpRight)
-                .item("GitHub", {
+                .item(forge_label, {
                     let url = github_url.clone();
                     move |i| {
                         let url = url.clone();
