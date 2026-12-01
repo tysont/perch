@@ -458,7 +458,14 @@ pub(crate) fn more_button(hovered: RwSignal<bool>, more: More) -> impl IntoView 
         }
         if let Some(post) = post.as_ref().filter(|_| may_post.get_untracked()) {
             let post = post.action.clone();
-            menu = menu.item("Post to GitHub", |item| {
+            let post_label = if url.to_ascii_lowercase().contains("gitlab") {
+                "Post to GitLab"
+            } else if url.to_ascii_lowercase().contains("bitbucket") {
+                "Post to Bitbucket"
+            } else {
+                "Post to GitHub"
+            };
+            menu = menu.item(post_label, |item| {
                 item.icon(SidebarIcon::PullRequest).action(move || post())
             });
         }
