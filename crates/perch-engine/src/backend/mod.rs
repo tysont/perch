@@ -15961,13 +15961,46 @@ async fn refresh(ctx: &Ctx, mode: NotificationPollMode) -> PollAfter {
             let wait = result
                 .poll_interval
                 .max(Duration::from_secs(config.poll_interval_secs.max(1)));
-            if result.unchanged {
+            let mut non_github_threads: Vec<Thread> = Vec::new();
+            for forge in ctx.forges().iter() {
+                if forge.kind() == perch_core::ForgeKind::GitHub {
+                    continue;
+                }
+                let Some(notifs) = forge.notifications() else {
+                    continue;
+                };
+                match notifs.poll_notifications(None).await {
+                    Ok(perch_forge::Conditional::Changed { value, .. }) => {
+                        tracing::info!(
+                            forge = %forge.id(),
+                            count = value.threads.len(),
+                            "forge notifications polled"
+                        );
+                        non_github_threads.extend(value.threads);
+                    }
+                    Ok(perch_forge::Conditional::Unchanged) => {}
+                    Err(e) => {
+                        tracing::warn!(forge = %forge.id(), error = %e, "forge notifications poll failed");
+                    }
+                }
+            }
+            if result.unchanged && non_github_threads.is_empty() {
                 tracing::info!("notifications unchanged");
             } else {
-                // A 200 is GitHub's list as it stands, never a part of it,
-                // so it replaces the inbox and refreshes the Done list.
-                tracing::info!(count = result.threads.len(), "notifications polled");
-                let visible = ctx.replace_notifications(result.threads, result.etag.as_deref());
+                let mut threads = if result.unchanged {
+                    ctx.with_cache(|c| c.load_threads().ok())
+                        .flatten()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter(|t| !t.id.starts_with("gl:todo:"))
+                        .collect()
+                } else {
+                    tracing::info!(count = result.threads.len(), "notifications polled");
+                    result.threads
+                };
+                threads.extend(non_github_threads);
+                threads.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+                let visible = ctx.replace_notifications(threads, result.etag.as_deref());
                 attend(ctx, &visible).await;
             }
             // Off the poll, which the command loop waits on: the rows
@@ -16744,7 +16777,20 @@ async fn scan_roots(ctx: &Ctx) -> bool {
             // local repository's roots have no GitHub remote at all. A
             // root that says otherwise is left out of the entry rather
             // than filed under a repository it is not.
-            match (scan.github.as_deref(), local) {
+            let detected_remote = if scan.github.is_some() {
+                scan.github.clone()
+            } else if !local {
+                let all_hosts = ctx.config().configured_hosts();
+                let all_host_refs: Vec<&str> = all_hosts.iter().map(String::as_str).collect();
+                perch_git::remotes(git, &root)
+                    .await
+                    .ok()
+                    .and_then(|remotes| perch_git::forge_remote(&remotes, &all_host_refs))
+                    .map(|(_, key)| key.canonical())
+            } else {
+                None
+            };
+            match (detected_remote.as_deref(), local) {
                 (None, false) => {
                     ctx.notice(format!("{}: no GitHub remote for {name}", root.display()));
                     continue;
@@ -17247,15 +17293,147 @@ fn take_pull_request(cache: &Cache, item: &mut Item, pr: PullRequest) -> Result<
 pub const BROWSE_PAGE: u32 = 50;
 
 /// One page of a Browse view's search, the faces on it asked for.
+/// Parse a GitHub-style browse query string into a forge-neutral `BrowseQuery`
+/// plus the set of explicit `repo:` qualifiers so non-GitHub forges (GitLab,
+/// Bitbucket) can execute browse views natively.
+fn parse_browse_query(raw: &str, config: &Config) -> (perch_forge::BrowseQuery, Vec<String>) {
+    let mut repos = Vec::new();
+    let mut raw_repos = Vec::new();
+    let mut kind = None;
+    let mut state = None;
+    let mut involvement = perch_forge::Involvement::Any;
+    let mut text_parts = Vec::new();
+    let mut sort = perch_forge::BrowseSort::UpdatedDesc;
+
+    for token in raw.split_whitespace() {
+        if let Some(repo) = token.strip_prefix("repo:") {
+            raw_repos.push(repo.to_string());
+            if let Some(key) = crate::forges::resolve_repo_key(config, repo) {
+                repos.push(key);
+            }
+        } else if token.eq_ignore_ascii_case("is:pr") {
+            kind = Some(ItemKind::PullRequest);
+        } else if token.eq_ignore_ascii_case("is:issue") {
+            kind = Some(ItemKind::Issue);
+        } else if token.eq_ignore_ascii_case("is:open") {
+            state = Some(perch_forge::FilterState::Open);
+        } else if token.eq_ignore_ascii_case("is:closed") {
+            state = Some(perch_forge::FilterState::Closed);
+        } else if token.eq_ignore_ascii_case("is:merged") {
+            state = Some(perch_forge::FilterState::Merged);
+        } else if token.eq_ignore_ascii_case("author:@me") {
+            involvement = perch_forge::Involvement::AuthoredByMe;
+        } else if token.eq_ignore_ascii_case("review-requested:@me") {
+            involvement = perch_forge::Involvement::ReviewRequestedFromMe;
+        } else if token.eq_ignore_ascii_case("assignee:@me") {
+            involvement = perch_forge::Involvement::AssignedToMe;
+        } else if token.eq_ignore_ascii_case("mentions:@me") {
+            involvement = perch_forge::Involvement::MentioningMe;
+        } else if token.eq_ignore_ascii_case("sort:created-desc") {
+            sort = perch_forge::BrowseSort::CreatedDesc;
+        } else if token.starts_with("sort:") || token.starts_with("archived:") {
+            // Handled via defaults / forge semantics.
+        } else {
+            text_parts.push(token);
+        }
+    }
+
+    let text = (!text_parts.is_empty()).then(|| text_parts.join(" "));
+    (
+        perch_forge::BrowseQuery {
+            repos,
+            kind,
+            state,
+            involvement,
+            text,
+            sort,
+            limit: BROWSE_PAGE,
+        },
+        raw_repos,
+    )
+}
+
 async fn browse(ctx: &Ctx, query: &str, page: u32) -> Result<perch_github::SearchPage, String> {
+    let config = ctx.config();
+    let (parsed_query, raw_repos) = parse_browse_query(query, &config);
+    let cursor = page.to_string();
+
+    // If every `repo:` qualifier belongs to a non-GitHub forge (e.g. GitLab),
+    // dispatch directly to that forge without calling GitHub Search.
+    let non_github_repos: Vec<_> = raw_repos
+        .iter()
+        .filter_map(|r| ctx.non_github_forge_for_repo(r))
+        .collect();
+    if !raw_repos.is_empty() && non_github_repos.len() == raw_repos.len() {
+        let mut all_hits = Vec::new();
+        let mut any_more = false;
+        for (forge, key) in non_github_repos {
+            let mut single_query = parsed_query.clone();
+            single_query.repos = vec![key];
+            match forge.browse(&single_query, Some(&cursor)).await {
+                Ok(found) => {
+                    any_more |= found.more;
+                    all_hits.extend(found.hits);
+                }
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+        all_hits.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+        ctx.want_avatars(all_hits.iter().map(|hit| hit.author_avatar_url.clone()));
+        return Ok(perch_github::SearchPage {
+            hits: all_hits,
+            more: any_more,
+        });
+    }
+
+    // For unscoped queries (e.g. Authored / Review Requested across all repos),
+    // also query configured non-GitHub forges and merge results with GitHub.
+    let mut extra_hits = Vec::new();
+    let mut extra_more = false;
+    if raw_repos.is_empty() {
+        for forge in ctx.forges().iter() {
+            if forge.kind() == perch_core::ForgeKind::GitHub {
+                continue;
+            }
+            let mut forge_query = parsed_query.clone();
+            forge_query.repos.clear();
+            match forge.browse(&forge_query, Some(&cursor)).await {
+                Ok(found) => {
+                    extra_more |= found.more;
+                    extra_hits.extend(found.hits);
+                }
+                Err(e) => {
+                    tracing::warn!(forge = %forge.id(), error = %e, "forge browse failed");
+                }
+            }
+        }
+    }
+
     let Some(github) = ctx.github() else {
+        if !extra_hits.is_empty() {
+            extra_hits.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+            return Ok(perch_github::SearchPage {
+                hits: extra_hits,
+                more: extra_more,
+            });
+        }
         return Err(
             "No GitHub token: run `gh auth login` in a terminal, or set token in config.toml."
                 .into(),
         );
     };
-    match github.search_issues(query, page, BROWSE_PAGE).await {
-        Ok(found) => {
+    // Strip any non-GitHub `repo:` qualifiers before sending the query to GitHub.
+    let github_query: String = query
+        .split_whitespace()
+        .filter(|tok| {
+            tok.strip_prefix("repo:")
+                .is_none_or(|r| ctx.non_github_forge_for_repo(r).is_none())
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    match github.search_issues(&github_query, page, BROWSE_PAGE).await {
+        Ok(mut found) => {
             ctx.want_avatars(found.hits.iter().map(|hit| hit.author_avatar_url.clone()));
             ctx.look_at_participants(
                 found
@@ -17264,6 +17442,20 @@ async fn browse(ctx: &Ctx, query: &str, page: u32) -> Result<perch_github::Searc
                     .map(|hit| (hit.repo_full_name.clone(), hit.number, hit.updated_at))
                     .collect(),
             );
+            // Also include any non-GitHub repos that were mixed into a multi-repo query.
+            for (forge, key) in non_github_repos {
+                let mut single_query = parsed_query.clone();
+                single_query.repos = vec![key];
+                if let Ok(other) = forge.browse(&single_query, Some(&cursor)).await {
+                    found.more |= other.more;
+                    found.hits.extend(other.hits);
+                }
+            }
+            if !extra_hits.is_empty() {
+                found.more |= extra_more;
+                found.hits.extend(extra_hits);
+            }
+            found.hits.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
             Ok(found)
         }
         Err(perch_github::Error::Network(_)) => Err("Offline".into()),
