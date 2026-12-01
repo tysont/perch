@@ -30,6 +30,16 @@ pub fn history_subject_id(repo: &str, number: u64) -> String {
     )
 }
 
+/// Forge-neutral archive key that separates issues and change requests with
+/// the same number (required by GitLab and Bitbucket).
+pub fn history_subject_id_for_kind(repo: &str, kind: SubjectKind, number: u64) -> String {
+    format!(
+        "history:{}:{}:{number}",
+        repo.to_ascii_lowercase(),
+        kind.column()
+    )
+}
+
 impl Cache {
     /// Keep the GitHub conversation and subject together. Imported
     /// history has no item lifecycle, checkout, or local comment threads.
