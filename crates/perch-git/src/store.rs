@@ -7,6 +7,8 @@
 
 use std::path::{Path, PathBuf};
 
+use perch_core::{RepoKey, GITHUB_COM};
+
 /// A repository coordinate.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct RepoId {
@@ -115,6 +117,56 @@ impl Store {
 
     pub fn has_bare_clone(&self, id: &RepoId) -> bool {
         self.bare_path(id).join("HEAD").is_file()
+    }
+
+    /// Bare clone directory for a canonical `RepoKey`, nesting arbitrary
+    /// subgroup segments under `<root>/repos/<host>/...`.
+    pub fn bare_path_for_key(&self, key: &RepoKey) -> PathBuf {
+        let mut path = self.root.join("repos").join(sanitize(key.host()));
+        let segments: Vec<&str> = key.path().split('/').collect();
+        for seg in &segments[..segments.len().saturating_sub(1)] {
+            path = path.join(sanitize(seg));
+        }
+        let leaf = segments.last().copied().unwrap_or(key.path());
+        path.join(format!("{}.git", sanitize(leaf)))
+    }
+
+    /// Worktree directory for one branch of a canonical `RepoKey`.
+    ///
+    /// For `github.com` repositories, reuses an existing legacy
+    /// `<owner>__<repo>__<branch>` directory if one is already on disk.
+    pub fn worktree_path_for_key(&self, key: &RepoKey, branch: &str) -> PathBuf {
+        if key.host() == GITHUB_COM {
+            if let Some(id) = RepoId::parse(key.path()) {
+                let legacy = self.worktree_path(&id, branch);
+                if legacy.exists() {
+                    return legacy;
+                }
+            }
+        }
+        self.worktrees_dir().join(format!(
+            "{}__{}",
+            key.fs_slug(),
+            sanitize(&branch.replace('/', "-"))
+        ))
+    }
+
+    /// Home checkout directory for a canonical `RepoKey`, reusing an existing
+    /// legacy `<owner>__<repo>` directory on `github.com` when present.
+    pub fn home_path_for_key(&self, key: &RepoKey) -> PathBuf {
+        if key.host() == GITHUB_COM {
+            if let Some(id) = RepoId::parse(key.path()) {
+                let legacy = self.home_path(&id);
+                if legacy.exists() {
+                    return legacy;
+                }
+            }
+        }
+        self.root.join("homes").join(key.fs_slug())
+    }
+
+    pub fn has_bare_clone_for_key(&self, key: &RepoKey) -> bool {
+        self.bare_path_for_key(key).join("HEAD").is_file()
     }
 }
 
