@@ -1623,7 +1623,7 @@ impl Config {
     /// that table would look like a config with no repositories, which is
     /// harder to notice than one with none of the reader's settings and a
     /// line saying why.
-    pub(crate) fn parse(text: &str) -> Result<Self, toml::de::Error> {
+    pub fn parse(text: &str) -> Result<Self, toml::de::Error> {
         let mut c = toml::from_str::<Config>(text)?;
         // What startup fills in travels with the config to a window over
         // the wire, so it is a field serde reads; the file never sets it.
@@ -1818,7 +1818,7 @@ impl Config {
 /// A TOML error as one line, `line 3: expected ...`, for a notice or a
 /// banner. Both toml and toml_edit render a multi-line snippet, which reads
 /// badly anywhere but a terminal.
-pub(crate) fn toml_error_line(
+pub fn toml_error_line(
     text: &str,
     span: Option<std::ops::Range<usize>>,
     message: &str,

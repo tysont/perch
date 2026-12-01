@@ -3723,6 +3723,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "perch-core"
+version = "0.13.0"
+dependencies = [
+ "anyhow",
+ "directories",
+ "jiff",
+ "libc",
+ "percent-encoding",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.20",
+ "toml 0.9.12+spec-1.1.0",
+ "toml_edit 0.25.15+spec-1.1.0",
+ "tracing",
+]
+
+[[package]]
 name = "perch-engine"
 version = "0.13.0"
 dependencies = [
@@ -3782,6 +3800,7 @@ dependencies = [
  "libc",
  "octocrab",
  "percent-encoding",
+ "perch-core",
  "reqwest",
  "rusqlite",
  "serde",
