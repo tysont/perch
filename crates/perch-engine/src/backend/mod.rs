@@ -17165,6 +17165,9 @@ async fn attach_pull_requests(ctx: &Ctx) -> bool {
 /// kept: what a repository was forked from does not change. `None` when
 /// GitHub could not say, which is asked again next time.
 async fn fork_root(ctx: &Ctx, github: &GitHub, repo: &str) -> Option<String> {
+    if ctx.non_github_forge_for_repo(repo).is_some() {
+        return None;
+    }
     let key = format!("fork_root:{}", repo.to_lowercase());
     if let Some(root) = ctx.with_cache(|c| c.meta(&key).ok().flatten()).flatten() {
         return Some(root);

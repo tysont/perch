@@ -18,9 +18,10 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// How a forge expects its primary API credential in HTTP headers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TokenScheme {
-    /// `Authorization: Bearer <token>` (GitHub, Bitbucket Cloud/DC, GitLab OAuth)
+    /// `Authorization: Bearer <token>` (GitHub, Bitbucket Cloud/DC, GitLab OAuth2 & PATs)
     Bearer,
-    /// `PRIVATE-TOKEN: <token>` (GitLab Personal/Project Access Tokens)
+    /// `PRIVATE-TOKEN: <token>` for `glpat-*` personal access tokens, and
+    /// `Authorization: Bearer <token>` for OAuth2 tokens (such as `glab auth login`).
     GitLabPrivateToken,
 }
 
@@ -220,7 +221,11 @@ impl ForgeHttpClient {
                     req = req.header(AUTHORIZATION, format!("Bearer {}", tok.expose()));
                 }
                 TokenScheme::GitLabPrivateToken => {
-                    req = req.header("PRIVATE-TOKEN", tok.expose());
+                    if tok.expose().starts_with("glpat-") {
+                        req = req.header("PRIVATE-TOKEN", tok.expose());
+                    } else {
+                        req = req.header(AUTHORIZATION, format!("Bearer {}", tok.expose()));
+                    }
                 }
             }
         }
