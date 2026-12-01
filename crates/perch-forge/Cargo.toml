@@ -16,6 +16,7 @@ tracing.workspace = true
 jiff.workspace = true
 bitflags = { version = "2", features = ["serde"] }
 http = "1"
+bytes = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "http2"] }
 url = "2"
 percent-encoding = "2"
