@@ -190,6 +190,7 @@ pub(crate) fn configure_with_user_config(
     )
 }
 
+#[cfg(test)]
 fn configure_in(
     command: &mut Command,
     home: &Path,

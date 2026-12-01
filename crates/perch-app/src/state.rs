@@ -758,6 +758,7 @@ impl AppState {
     }
 
     /// Human-readable forge name derived from a browser URL.
+    #[allow(dead_code)]
     pub fn forge_name_for_url(&self, url: &str) -> &'static str {
         let lower = url.to_ascii_lowercase();
         let rest = lower
