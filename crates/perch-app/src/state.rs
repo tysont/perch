@@ -715,6 +715,56 @@ impl AppState {
         }
     }
 
+    /// All configured forge hostnames (GitHub, GitHub Enterprise, GitLab,
+    /// Bitbucket) so open-by-URL recognizes links across every forge.
+    pub fn configured_forge_hosts(&self) -> Vec<String> {
+        let mut hosts = self.github_hosts.get_untracked();
+        for forge in self.forges.get_untracked() {
+            if !hosts
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(&forge.host))
+            {
+                hosts.push(forge.host);
+            }
+        }
+        hosts
+    }
+
+    /// Advertised `ForgeCapabilities` for the forge owning `repo_identity`.
+    #[allow(dead_code)]
+    pub fn forge_capabilities_for(&self, repo_identity: &str) -> perch_forge::ForgeCapabilities {
+        let forges = self.forges.get_untracked();
+        if let Some((host, _)) = repo_identity.split_once('/') {
+            if let Some(found) = forges
+                .iter()
+                .find(|f| f.host.eq_ignore_ascii_case(host))
+            {
+                return found.capabilities;
+            }
+        }
+        forges
+            .iter()
+            .find(|f| f.host.eq_ignore_ascii_case("github.com"))
+            .map(|f| f.capabilities)
+            .unwrap_or_else(perch_forge::ForgeCapabilities::all)
+    }
+
+    /// Configured forges whose corporate reverse-proxy access session expired
+    /// and needs interactive refresh (`(host, remediation)`).
+    #[allow(dead_code)]
+    pub fn expired_forge_access(&self) -> Vec<(String, String)> {
+        self.forges
+            .get_untracked()
+            .into_iter()
+            .filter_map(|f| match f.auth_status {
+                perch_forge::ForgeAuthStatus::AccessExpired { remediation } => {
+                    Some((f.host, remediation))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Ask for a page of an item's runs for the Agents dropdown: the first, or
     /// the one after the oldest it has.
     pub fn load_item_runs(&self, backend: &crate::backend::Backend, item_id: &str, older: bool) {

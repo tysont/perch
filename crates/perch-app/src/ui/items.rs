@@ -451,18 +451,31 @@ fn key(code: Code) -> Shortcut {
     Shortcut::key(code)
 }
 
-/// The pull request's or the issue's page on github.com. A worktree of the
+/// The pull/merge request's or issue's page on its forge. A worktree of the
 /// reader's own has none.
 pub fn github_url(item: &Item) -> Option<String> {
     match &item.subject {
-        Some(ItemSubject::PullRequest(pr)) => Some(format!(
-            "https://github.com/{}/pull/{}",
-            pr.repo_full_name, pr.number
-        )),
-        Some(ItemSubject::Issue(i)) => Some(format!(
-            "https://github.com/{}/issues/{}",
-            i.repo_full_name, i.number
-        )),
+        Some(ItemSubject::PullRequest(pr)) => {
+            if !pr.html_url.is_empty() {
+                Some(pr.html_url.clone())
+            } else {
+                Some(format!(
+                    "https://github.com/{}/pull/{}",
+                    pr.repo_full_name, pr.number
+                ))
+            }
+        }
+        Some(ItemSubject::Issue(i)) => {
+            if let Some((host, path)) = i.repo_full_name.split_once('/') {
+                if host.contains('.') && !host.eq_ignore_ascii_case("github.com") {
+                    return Some(format!("https://{host}/{path}/-/issues/{}", i.number));
+                }
+            }
+            Some(format!(
+                "https://github.com/{}/issues/{}",
+                i.repo_full_name, i.number
+            ))
+        }
         None => None,
     }
 }
