@@ -6,6 +6,7 @@ members = [
     "crates/perch-forge-conformance",
     "crates/perch-forge-github",
     "crates/perch-forge-gitlab",
+    "crates/perch-forge-bitbucket",
     "crates/perch-agent",
     "crates/perch-knowledge",
     "crates/perch-github",
