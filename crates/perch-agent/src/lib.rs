@@ -4,6 +4,7 @@
 //! Antigravity CLI, and OpenCode its ACP server. Each adapter translates
 //! the installed CLI's stdout into the same stream of run events.
 
+pub mod acp_provider;
 mod codex;
 mod discover;
 mod gemini;
@@ -40,6 +41,7 @@ pub use gemini::{
     read_only_settings as gemini_read_only_settings, GeminiParser,
     CONFIG_DIRS as GEMINI_CONFIG_DIRS,
 };
+pub use acp_provider::{AcpProvider, AcpProviderConfig};
 pub use http_completion::{HttpCompletionConfig, HttpCompletionProvider, HttpDialect};
 pub use interactive::{ApprovalKind, ApprovalRequest, Decision};
 use interactive::{ClaudeHost, CodexServer, CodexThread, Conversation};

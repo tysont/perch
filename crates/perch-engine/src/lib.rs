@@ -17,6 +17,7 @@ pub mod items;
 pub mod lock;
 pub mod log_file;
 mod nested_git;
+pub mod providers;
 pub mod repos;
 pub mod review;
 #[cfg(any(test, feature = "test-support"))]
