@@ -1112,10 +1112,30 @@ pub fn can_add_read_dir(
 /// tokens, the one Perch's own git commands carry, and anything named
 /// like a secret: the process runs a model on text nobody vetted, and
 /// what it cannot see it cannot be talked into repeating. The credentials
+/// Forge credentials that are never passed to agent subprocesses, even if
+/// listed in `env_passthrough`.
+pub fn is_hard_scrubbed_env(name: &str) -> bool {
+    const ALWAYS: &[&str] = &[
+        "GITHUB_TOKEN",
+        "GH_TOKEN",
+        "GITLAB_TOKEN",
+        "PERCH_GIT_TOKEN",
+    ];
+    let upper = name.to_ascii_uppercase();
+    ALWAYS.contains(&upper.as_str())
+}
+
 /// the CLIs themselves sign in with are the exception, since without them
 /// there is no run; other providers' credentials are not, so a CLI
 /// configured that way has to be signed in instead.
 pub fn is_scrubbed_env(name: &str) -> bool {
+    is_scrubbed_env_with_passthrough(name, &[])
+}
+
+/// Like [`is_scrubbed_env`], but permits variables explicitly listed in
+/// `passthrough` (such as corporate AI gateway tokens), while keeping forge
+/// credentials unconditionally blocked.
+pub fn is_scrubbed_env_with_passthrough(name: &str, passthrough: &[String]) -> bool {
     const KEPT: &[&str] = &[
         "ANTHROPIC_API_KEY",
         "ANTHROPIC_AUTH_TOKEN",
@@ -1125,7 +1145,6 @@ pub fn is_scrubbed_env(name: &str) -> bool {
         "GEMINI_API_KEY",
         "GOOGLE_API_KEY",
     ];
-    const ALWAYS: &[&str] = &["GITHUB_TOKEN", "GH_TOKEN", "PERCH_GIT_TOKEN"];
     const SUFFIXES: &[&str] = &[
         "_TOKEN",
         "_SECRET",
@@ -1138,18 +1157,43 @@ pub fn is_scrubbed_env(name: &str) -> bool {
         "_CREDENTIAL",
         "_CREDENTIALS",
     ];
-    let name = name.to_ascii_uppercase();
-    if KEPT.contains(&name.as_str()) {
+    if is_hard_scrubbed_env(name) {
+        return true;
+    }
+    let upper = name.to_ascii_uppercase();
+    if KEPT.contains(&upper.as_str())
+        || passthrough
+            .iter()
+            .any(|allowed| allowed.eq_ignore_ascii_case(name))
+    {
         return false;
     }
-    ALWAYS.contains(&name.as_str()) || SUFFIXES.iter().any(|suffix| name.ends_with(suffix))
+    SUFFIXES.iter().any(|suffix| upper.ends_with(suffix))
 }
 
 /// Drop every scrubbed variable from a command's inherited environment.
 fn scrub_env(command: &mut Command) {
+    apply_agent_env(command, &[], &std::collections::BTreeMap::new());
+}
+
+/// Scrub sensitive variables while honoring explicit `passthrough` names and
+/// applying non-secret `extra_env` overrides (never allowing forge tokens).
+pub fn apply_agent_env(
+    command: &mut Command,
+    passthrough: &[String],
+    extra_env: &std::collections::BTreeMap<String, String>,
+) {
     for (name, _) in std::env::vars_os() {
-        if name.to_str().is_some_and(is_scrubbed_env) {
+        if name
+            .to_str()
+            .is_some_and(|n| is_scrubbed_env_with_passthrough(n, passthrough))
+        {
             command.env_remove(name);
+        }
+    }
+    for (key, value) in extra_env {
+        if !is_hard_scrubbed_env(key) {
+            command.env(key, value);
         }
     }
 }

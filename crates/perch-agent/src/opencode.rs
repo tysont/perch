@@ -180,6 +180,20 @@ fn configure_in(
     external_reads: &[PathBuf],
     read_only: &[PathBuf],
 ) -> Result<(), String> {
+    configure_in_with_user_config(command, home, work, external_reads, read_only, false)
+}
+
+/// Configure `command` for an OpenCode ACP run. When `respect_user_config` is
+/// `true`, preserve the user's `OPENCODE_CONFIG` and `OPENCODE_CONFIG_DIR` so
+/// custom corporate gateway/provider configs are not clobbered.
+pub(crate) fn configure_in_with_user_config(
+    command: &mut Command,
+    home: &Path,
+    work: bool,
+    external_reads: &[PathBuf],
+    read_only: &[PathBuf],
+    respect_user_config: bool,
+) -> Result<(), String> {
     // OpenCode applies previously saved "always allow" decisions after
     // agent-level "ask" rules. Keep Perch sessions in their own database
     // under PERCH_HOME without overriding XDG_DATA_HOME, which would leak
@@ -196,12 +210,15 @@ fn configure_in(
     command
         .current_dir("/")
         .env("OPENCODE_DB", opencode_dir.join("opencode.db"))
-        .env_remove("OPENCODE_CONFIG")
-        .env("OPENCODE_CONFIG_DIR", config_dir)
         .env("OPENCODE_CONFIG_PROJECT_DISABLE", "1")
         .env("OPENCODE_DISABLE_PROJECT_CONFIG", "1")
         .env("OPENCODE_DISABLE_CLAUDE_CODE", "1")
         .env("OPENCODE_CONFIG_CONTENT", config.to_string());
+    if !respect_user_config {
+        command
+            .env_remove("OPENCODE_CONFIG")
+            .env("OPENCODE_CONFIG_DIR", config_dir);
+    }
     Ok(())
 }
 

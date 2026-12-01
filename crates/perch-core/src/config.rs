@@ -285,12 +285,52 @@ pub struct AgentConfig {
     /// backstop, and every command a Work run wants is a request.
     #[serde(default = "default_sandbox")]
     pub sandbox: bool,
+    /// Optional default provider id under `[agent.providers.<id>]`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_provider: Option<String>,
+    /// Optional lightweight provider id for summaries, rewrites, and issue drafts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary_provider: Option<String>,
+    /// Environment variable names explicitly allowed through `scrub_env` for
+    /// Claude Code (for example corporate AI gateway tokens). Forge tokens
+    /// (`GITHUB_TOKEN`, `GH_TOKEN`, `GITLAB_TOKEN`, `PERCH_GIT_TOKEN`) remain
+    /// unconditionally scrubbed.
+    #[serde(default)]
+    pub env_passthrough: Vec<String>,
+    /// Non-secret environment variables injected into Claude Code runs
+    /// (for example `ANTHROPIC_BASE_URL`).
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
     #[serde(default)]
     pub codex: CodexConfig,
     #[serde(default)]
     pub gemini: GeminiConfig,
     #[serde(default)]
     pub opencode: OpenCodeConfig,
+    /// Dynamic `[agent.providers.<id>]` entries, symmetric with `[forge.providers.<id>]`.
+    #[serde(default)]
+    pub providers: BTreeMap<String, AgentProviderConfig>,
+}
+
+/// Configuration for one `[agent.providers.<id>]` entry.
+#[derive(Debug, Clone, Default, serde::Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct AgentProviderConfig {
+    /// Protocol adapter: `"claude_stream_json"`, `"codex_app_server"`, `"gemini_stream_json"`,
+    /// `"acp"`, `"http_openai"`, or `"http_anthropic"`.
+    pub adapter: String,
+    pub binary: Option<String>,
+    pub args: Vec<String>,
+    pub base_url: Option<String>,
+    pub model: Option<String>,
+    pub models: Vec<String>,
+    pub effort: Option<String>,
+    pub max_concurrent_runs: Option<usize>,
+    pub sandbox: Option<bool>,
+    pub respect_user_config: bool,
+    pub token_env: Vec<String>,
+    pub env_passthrough: Vec<String>,
+    pub env: BTreeMap<String, String>,
 }
 
 /// The second backend. Absent from an old file is the usual case: the
@@ -372,6 +412,11 @@ pub struct OpenCodeConfig {
     pub effort: String,
     pub models: Vec<String>,
     pub max_concurrent_runs: usize,
+    /// When true, leave the user's `OPENCODE_CONFIG` and `OPENCODE_CONFIG_DIR`
+    /// intact instead of redirecting OpenCode to an isolated Perch config dir.
+    pub respect_user_config: bool,
+    pub env_passthrough: Vec<String>,
+    pub env: BTreeMap<String, String>,
 }
 
 impl Default for OpenCodeConfig {
@@ -382,6 +427,9 @@ impl Default for OpenCodeConfig {
             effort: default_effort(),
             models: Vec::new(),
             max_concurrent_runs: default_max_concurrent_runs(),
+            respect_user_config: false,
+            env_passthrough: Vec::new(),
+            env: BTreeMap::new(),
         }
     }
 }
@@ -443,9 +491,14 @@ impl Default for AgentConfig {
             models: default_models(),
             max_concurrent_runs: default_max_concurrent_runs(),
             sandbox: default_sandbox(),
+            default_provider: None,
+            summary_provider: None,
+            env_passthrough: Vec::new(),
+            env: BTreeMap::new(),
             codex: CodexConfig::default(),
             gemini: GeminiConfig::default(),
             opencode: OpenCodeConfig::default(),
+            providers: BTreeMap::new(),
         }
     }
 }
@@ -3530,5 +3583,50 @@ identity = "someone/else"
 
         assert!(config.repo.is_empty());
         assert_eq!(config.warnings.len(), 2);
+    }
+
+    #[test]
+    fn agent_providers_and_gateway_env_passthrough_parse_cleanly() {
+        let config = Config::parse(
+            r#"
+            [agent]
+            default_provider = "claude-corp"
+            summary_provider = "corp-http"
+            env_passthrough = ["CF_AIG_TOKEN"]
+
+            [agent.env]
+            ANTHROPIC_BASE_URL = "https://gateway.internal.example/anthropic"
+
+            [agent.opencode]
+            respect_user_config = true
+            env_passthrough = ["LITELLM_API_KEY"]
+
+            [agent.providers.pi]
+            adapter = "acp"
+            binary = "pi"
+            args = ["--acp"]
+            env_passthrough = ["CF_AIG_TOKEN"]
+
+            [agent.providers.corp-http]
+            adapter = "http_openai"
+            base_url = "https://gateway.internal.example/v1"
+            model = "claude-sonnet-4-6"
+            token_env = ["CF_AIG_TOKEN"]
+            "#,
+        )
+        .unwrap();
+
+        assert!(config.warnings.is_empty(), "{:?}", config.warnings);
+        assert_eq!(config.agent.default_provider.as_deref(), Some("claude-corp"));
+        assert_eq!(config.agent.summary_provider.as_deref(), Some("corp-http"));
+        assert_eq!(config.agent.env_passthrough, vec!["CF_AIG_TOKEN"]);
+        assert_eq!(
+            config.agent.env.get("ANTHROPIC_BASE_URL").map(String::as_str),
+            Some("https://gateway.internal.example/anthropic")
+        );
+        assert!(config.agent.opencode.respect_user_config);
+        assert_eq!(config.agent.providers.len(), 2);
+        assert_eq!(config.agent.providers["pi"].adapter, "acp");
+        assert_eq!(config.agent.providers["corp-http"].adapter, "http_openai");
     }
 }
