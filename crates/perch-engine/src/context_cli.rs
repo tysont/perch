@@ -210,20 +210,25 @@ fn parse_target(arg: &str) -> Option<Target> {
             kind,
         });
     }
-    let (repo, number) = arg.split_once('#')?;
-    let (owner, name) = repo.split_once('/')?;
+    let (repo, number, kind) = if let Some((r, n)) = arg.split_once('!') {
+        (r, n, Some(SubjectKind::PullRequest))
+    } else {
+        let (r, n) = arg.split_once('#')?;
+        (r, n, None)
+    };
+    let segments: Vec<&str> = repo.split('/').collect();
     let name_ok = |s: &str| {
         !s.is_empty()
             && s.chars()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
     };
-    if !name_ok(owner) || !name_ok(name) {
+    if segments.len() < 2 || !segments.iter().all(|s| name_ok(s)) {
         return None;
     }
     Some(Target {
         repo: repo.to_string(),
         number: number.parse().ok().filter(|n| *n > 0)?,
-        kind: None,
+        kind,
     })
 }
 
@@ -1771,7 +1776,22 @@ mod tests {
         assert_eq!(parse_target("https://github.com/a/b/tree/main"), None);
         assert_eq!(parse_target("a/b#0"), None);
         assert_eq!(parse_target("src/lib.rs"), None);
-        assert_eq!(parse_target("a/b/c#1"), None);
+        assert_eq!(
+            parse_target("a/b/c#1"),
+            Some(Target {
+                repo: "a/b/c".into(),
+                number: 1,
+                kind: None
+            })
+        );
+        assert_eq!(
+            parse_target("org/sub/repo!42"),
+            Some(Target {
+                repo: "org/sub/repo".into(),
+                number: 42,
+                kind: Some(SubjectKind::PullRequest)
+            })
+        );
     }
 
     #[test]

@@ -5,6 +5,8 @@ use std::path::{Component, Path, PathBuf};
 
 use serde::Deserialize;
 
+use crate::id::{ForgeId, ForgeKind, GitProtocol, RepoKey, GITHUB_COM};
+
 #[derive(Debug, Clone, Default, serde::Serialize, Deserialize)]
 pub struct Config {
     /// Last-resort token, used only when env vars and `gh` come up empty.
@@ -21,6 +23,11 @@ pub struct Config {
     /// github.com.
     #[serde(default)]
     pub github_host: Option<String>,
+    /// `[[forge]]` entries: configured source forges (GitHub, GitHub Enterprise,
+    /// GitLab, Bitbucket Cloud/Data Center). When absent, `github.com` (and
+    /// `github_host` if set) are synthesized automatically.
+    #[serde(default)]
+    pub forge: Vec<ForgeConfig>,
     /// The folder a repository added by its name is cloned into, where
     /// the engine is: the home directory with none.
     #[serde(default)]
@@ -76,6 +83,83 @@ pub struct Config {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, Deserialize)]
+pub struct ForgeConfig {
+    /// Stable identifier referenced by `[[repo]] forge = "..."`, e.g. `"work-gitlab"`.
+    pub id: ForgeId,
+    /// Which forge protocol this host speaks.
+    pub kind: ForgeKind,
+    /// Hostname (lowercase), e.g. `"github.com"` or `"gitlab.internal.example"`.
+    pub host: String,
+    /// Optional explicit REST API base URL; derived from `host` and `kind` when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_url: Option<String>,
+    /// Optional explicit GraphQL URL; derived from `host` and `kind` when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graphql_url: Option<String>,
+    /// Git transport preference when cloning or fetching from this forge.
+    #[serde(default)]
+    pub git_protocol: GitProtocol,
+    /// Primary forge authentication (env vars, CLI token command, or fallback token).
+    #[serde(default)]
+    pub auth: ForgeAuthConfig,
+    /// Optional corporate reverse-proxy / zero-trust access header layer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access: Option<ForgeAccessConfig>,
+    /// Optional custom CA bundle or mTLS client certificate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tls: Option<ForgeTlsConfig>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, Deserialize)]
+pub struct ForgeAuthConfig {
+    /// Ordered environment variable names to check for a token.
+    #[serde(default)]
+    pub token_env: Vec<String>,
+    /// Non-interactive command whose stdout is the forge token (e.g. `["glab", "config", "get", "token"]`).
+    #[serde(default)]
+    pub token_command: Vec<String>,
+    /// Last-resort static token; read from config, never serialized over the wire.
+    #[serde(default, skip_serializing)]
+    pub token: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, Deserialize)]
+pub struct ForgeAccessConfig {
+    /// Single header name to attach (paired with `header_command`), e.g. `"cf-access-token"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header_name: Option<String>,
+    /// Non-interactive command printing the header value to stdout.
+    #[serde(default)]
+    pub header_command: Vec<String>,
+    /// Non-interactive command printing a JSON object of `{ "Header": "value" }` pairs.
+    #[serde(default)]
+    pub headers_json_command: Vec<String>,
+    /// How long to cache the command output before refreshing.
+    #[serde(default = "default_access_ttl_secs")]
+    pub ttl_secs: u64,
+    /// Optional hint shown when the access session expires and needs interactive refresh.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remediation: Option<String>,
+}
+
+fn default_access_ttl_secs() -> u64 {
+    300
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, Deserialize)]
+pub struct ForgeTlsConfig {
+    /// Path to an additional PEM root CA bundle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ca_cert: Option<PathBuf>,
+    /// Path to a PEM client certificate for mTLS.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_cert: Option<PathBuf>,
+    /// Path to the matching PEM client private key for mTLS.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_key: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, Deserialize)]
 pub struct KnowledgeSource {
     pub dir: PathBuf,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -102,14 +186,10 @@ impl KnowledgeSource {
         {
             return Err(format!("{} is reserved by Perch", first.to_string_lossy()));
         }
-        if let Some(repo) = self.repos.iter().flatten().find(|repo| {
-            !is_full_name(repo)
-                || repo
-                    .split('/')
-                    .any(|part| part.trim() != part || part == "." || part == "..")
-                || repo.contains(|c: char| c == '\\' || c.is_control())
-        }) {
-            return Err(format!("Use owner/repo for repository {repo:?}"));
+        if let Some(repo) = self.repos.iter().flatten().find(|repo| !is_repo_path(repo)) {
+            return Err(format!(
+                "Use owner/repo or group/path for repository {repo:?}"
+            ));
         }
         Ok(())
     }
@@ -1297,9 +1377,16 @@ fn repo_table(text: &str, entry: &RepoConfig) -> Option<std::ops::Range<usize>> 
 #[derive(Debug, Clone, Default, serde::Serialize, Deserialize, PartialEq)]
 pub struct RepoConfig {
     /// `owner/repo` on GitHub. Absent for a repository that lives only on
-    /// this machine.
+    /// this machine or is configured via `forge` + `path`.
     #[serde(default)]
     pub github: Option<String>,
+    /// Configured `[[forge]]` id for a non-default or non-GitHub repository.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forge: Option<String>,
+    /// Arbitrary-depth repository path on `forge`, such as
+    /// `"org/storage/r2/blob-gateway-worker"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
     /// What the sidebar calls it. Defaults to the repo half of `github`,
     /// else the first root's basename.
     #[serde(default)]
@@ -1349,14 +1436,22 @@ impl RepoConfig {
         self.identity().is_some()
     }
 
-    /// What the sidebar shows: `name`, else the repo half of `github`,
-    /// else the root's basename. Empty only for an entry `parse` would
-    /// not have kept.
+    /// What the sidebar shows: `name`, else the leaf segment of `path` or
+    /// `github`, else the root's basename. Empty only for an entry `parse`
+    /// would not have kept.
     pub fn display_name(&self) -> String {
         if let Some(name) = &self.name {
             return name.clone();
         }
-        if let Some((_, repo)) = self.github.as_deref().and_then(|g| g.split_once('/')) {
+        if let Some(leaf) = self
+            .path
+            .as_deref()
+            .and_then(|p| p.rsplit('/').next())
+            .filter(|s| !s.is_empty())
+        {
+            return leaf.to_string();
+        }
+        if let Some((_, repo)) = self.github.as_deref().and_then(|g| g.rsplit_once('/')) {
             return repo.to_string();
         }
         self.root_path()
@@ -1364,6 +1459,24 @@ impl RepoConfig {
             .and_then(Path::file_name)
             .map(|base| base.to_string_lossy().into_owned())
             .unwrap_or_default()
+    }
+
+    /// Canonical `RepoKey` for this repository when configured or resolved.
+    pub fn repo_key(&self, config: &Config) -> Option<RepoKey> {
+        if let (Some(forge_id), Some(path)) = (&self.forge, &self.path) {
+            let forge = config.forge_by_id(forge_id)?;
+            return RepoKey::new(&forge.host, path).ok();
+        }
+        if let Some(github) = &self.github {
+            return RepoKey::github(github).ok();
+        }
+        let id = self.identity.as_deref()?;
+        if is_local(id) {
+            return RepoKey::parse_canonical(id).ok();
+        }
+        RepoKey::parse_canonical(id)
+            .ok()
+            .or_else(|| RepoKey::github(id).ok())
     }
 
     /// Give a root-only entry its identity: `Some(slug)` from a GitHub
@@ -1380,6 +1493,8 @@ impl RepoConfig {
     fn label(&self) -> String {
         if let Some(github) = &self.github {
             format!("[[repo]] github = {github:?}")
+        } else if let (Some(forge), Some(path)) = (&self.forge, &self.path) {
+            format!("[[repo]] forge = {forge:?} path = {path:?}")
         } else if let Some(root) = &self.root {
             format!("[[repo]] root = {root:?}")
         } else if let Some(name) = &self.name {
@@ -1424,7 +1539,112 @@ impl Config {
     pub fn github_hosts(&self) -> Vec<String> {
         let mut hosts = vec!["github.com".to_string()];
         if let Some(host) = self.github_host.as_deref().filter(|h| !h.is_empty()) {
-            hosts.push(host.to_string());
+            if !host.eq_ignore_ascii_case("github.com") {
+                hosts.push(host.to_string());
+            }
+        }
+        for forge in &self.forge {
+            if forge.kind == ForgeKind::GitHub {
+                let host = forge.host.trim();
+                if !host.is_empty() && !hosts.iter().any(|h| h.eq_ignore_ascii_case(host)) {
+                    hosts.push(host.to_string());
+                }
+            }
+        }
+        hosts
+    }
+
+    /// All configured forges, synthesizing default `github.com` (and
+    /// `github_host` when set) if not already declared in `[[forge]]`.
+    pub fn resolved_forges(&self) -> Vec<ForgeConfig> {
+        let mut out: Vec<ForgeConfig> = self
+            .forge
+            .iter()
+            .filter(|f| !f.id.as_str().trim().is_empty() && !f.host.trim().is_empty())
+            .cloned()
+            .collect();
+
+        if !out
+            .iter()
+            .any(|f| f.host.eq_ignore_ascii_case(GITHUB_COM))
+        {
+            out.insert(
+                0,
+                ForgeConfig {
+                    id: ForgeId::new("github"),
+                    kind: ForgeKind::GitHub,
+                    host: GITHUB_COM.to_string(),
+                    api_url: None,
+                    graphql_url: None,
+                    git_protocol: GitProtocol::Https,
+                    auth: ForgeAuthConfig {
+                        token_env: vec!["GITHUB_TOKEN".to_string(), "GH_TOKEN".to_string()],
+                        token_command: vec![
+                            "gh".to_string(),
+                            "auth".to_string(),
+                            "token".to_string(),
+                        ],
+                        token: self.token.clone(),
+                    },
+                    access: None,
+                    tls: None,
+                },
+            );
+        }
+
+        if let Some(host) = self
+            .github_host
+            .as_deref()
+            .map(str::trim)
+            .filter(|h| !h.is_empty() && !h.eq_ignore_ascii_case(GITHUB_COM))
+        {
+            if !out.iter().any(|f| f.host.eq_ignore_ascii_case(host)) {
+                out.push(ForgeConfig {
+                    id: ForgeId::new("github-enterprise"),
+                    kind: ForgeKind::GitHub,
+                    host: host.to_ascii_lowercase(),
+                    api_url: None,
+                    graphql_url: None,
+                    git_protocol: GitProtocol::Https,
+                    auth: ForgeAuthConfig {
+                        token_env: vec!["GITHUB_TOKEN".to_string(), "GH_TOKEN".to_string()],
+                        token_command: vec![
+                            "gh".to_string(),
+                            "auth".to_string(),
+                            "token".to_string(),
+                            "--hostname".to_string(),
+                            host.to_string(),
+                        ],
+                        token: self.token.clone(),
+                    },
+                    access: None,
+                    tls: None,
+                });
+            }
+        }
+
+        out
+    }
+
+    pub fn forge_by_id(&self, id: &str) -> Option<ForgeConfig> {
+        self.resolved_forges()
+            .into_iter()
+            .find(|f| f.id.as_str().eq_ignore_ascii_case(id))
+    }
+
+    pub fn forge_for_host(&self, host: &str) -> Option<ForgeConfig> {
+        self.resolved_forges()
+            .into_iter()
+            .find(|f| f.host.eq_ignore_ascii_case(host))
+    }
+
+    /// Every configured forge host across GitHub, GitLab, and Bitbucket.
+    pub fn configured_hosts(&self) -> Vec<String> {
+        let mut hosts = Vec::new();
+        for f in self.resolved_forges() {
+            if !hosts.iter().any(|h: &String| h.eq_ignore_ascii_case(&f.host)) {
+                hosts.push(f.host);
+            }
         }
         hosts
     }
@@ -1549,6 +1769,21 @@ fn is_full_name(name: &str) -> bool {
         Some((owner, repo)) => !owner.is_empty() && !repo.is_empty() && !repo.contains('/'),
         None => false,
     }
+}
+
+/// Whether a repository path has at least two clean path segments (supports
+/// both `owner/repo` and arbitrary-depth GitLab subgroup paths like
+/// `org/team/sub/repo`).
+pub fn is_repo_path(path: &str) -> bool {
+    let parts: Vec<&str> = path.split('/').collect();
+    parts.len() >= 2
+        && parts.iter().all(|part| {
+            !part.is_empty()
+                && part.trim() == *part
+                && *part != "."
+                && *part != ".."
+                && !part.contains(|c: char| c == '\\' || c.is_control() || c.is_whitespace())
+        })
 }
 
 pub fn home_dir() -> PathBuf {
@@ -1721,7 +1956,11 @@ impl Config {
                     r.root = Some(first.clone());
                 }
             }
-            if r.github.is_none() && r.name.as_deref().is_some_and(|n| n.contains('/')) {
+            if r.github.is_none()
+                && r.forge.is_none()
+                && r.path.is_none()
+                && r.name.as_deref().is_some_and(|n| n.contains('/'))
+            {
                 let old = r.name.take().unwrap_or_default();
                 self.warnings.push(format!(
                     "config.toml: [[repo]] name = {old:?} was read as github = {old:?}; the key is now github, and name is what the sidebar shows"
@@ -1741,7 +1980,35 @@ impl Config {
                 ));
                 continue;
             }
-            if r.github.is_none() && r.root.is_none() {
+            match (r.forge.as_deref(), r.path.as_deref()) {
+                (Some(forge_id), Some(path)) => {
+                    let Some(forge) = self.forge_by_id(forge_id) else {
+                        self.warnings.push(format!(
+                            "config.toml: {} names unknown forge {forge_id:?}; the entry was skipped",
+                            r.label()
+                        ));
+                        continue;
+                    };
+                    if !is_repo_path(path) {
+                        self.warnings.push(format!(
+                            "config.toml: [[repo]] path = {path:?} is not a valid repository path; the entry was skipped"
+                        ));
+                        continue;
+                    }
+                    if let Ok(key) = RepoKey::new(&forge.host, path) {
+                        r.identity = Some(key.canonical());
+                    }
+                }
+                (Some(_), None) | (None, Some(_)) => {
+                    self.warnings.push(format!(
+                        "config.toml: {} must set both forge and path together; the entry was skipped",
+                        r.label()
+                    ));
+                    continue;
+                }
+                (None, None) => {}
+            }
+            if r.github.is_none() && r.identity.is_none() && r.root.is_none() {
                 self.warnings.push(format!(
                     "config.toml: {} has neither github nor root, so there is nothing to identify or scan; the entry was skipped",
                     r.label()
@@ -1749,9 +2016,8 @@ impl Config {
                 continue;
             }
             if let Some(first) = kept.iter().find(|k| {
-                k.github
-                    .as_deref()
-                    .zip(r.github.as_deref())
+                k.identity()
+                    .zip(r.identity())
                     .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
             }) {
                 self.warnings.push(format!(
@@ -1798,6 +2064,7 @@ impl Config {
             poll_interval_secs: default_poll_secs(),
             agent: AgentConfig::default(),
             github_host: None,
+            forge: Vec::new(),
             clone_root: None,
             worktrees_dir: None,
             repo: Vec::new(),
@@ -3136,5 +3403,79 @@ identity = "someone/else"
         let back: Config = serde_json::from_value(serde_json::to_value(&found).unwrap()).unwrap();
         assert_eq!(back.agent.codex.efforts, found.agent.codex.efforts);
         assert_eq!(back.repo[0].identity(), Some("me/notes"));
+    }
+
+    #[test]
+    fn multi_forge_entries_and_nested_gitlab_paths_parse_alongside_github() {
+        let config = Config::parse(
+            r#"
+            [[forge]]
+            id = "work-gitlab"
+            kind = "gitlab"
+            host = "gitlab.internal.example"
+            git_protocol = "ssh"
+
+            [forge.auth]
+            token_env = ["GITLAB_TOKEN"]
+            token_command = ["glab", "config", "get", "token", "--host", "gitlab.internal.example"]
+
+            [forge.access]
+            header_name = "cf-access-token"
+            header_command = ["cloudflared", "access", "token", "-app", "https://gitlab.internal.example"]
+            ttl_secs = 300
+
+            [[repo]]
+            forge = "work-gitlab"
+            path = "org/storage/r2/blob-gateway-worker"
+
+            [[repo]]
+            github = "perch-code/perch"
+            "#,
+        )
+        .unwrap();
+
+        assert!(config.warnings.is_empty(), "{:?}", config.warnings);
+        let forges = config.resolved_forges();
+        assert_eq!(forges.len(), 2);
+        assert_eq!(forges[0].host, "github.com");
+        assert_eq!(forges[1].host, "gitlab.internal.example");
+        assert_eq!(forges[1].kind, ForgeKind::GitLab);
+        assert_eq!(
+            forges[1].access.as_ref().unwrap().header_name.as_deref(),
+            Some("cf-access-token")
+        );
+
+        assert_eq!(config.repo.len(), 2);
+        assert_eq!(config.repo[0].display_name(), "blob-gateway-worker");
+        assert_eq!(
+            config.repo[0].identity(),
+            Some("gitlab.internal.example/org/storage/r2/blob-gateway-worker")
+        );
+        assert_eq!(
+            config.repo[0].repo_key(&config),
+            Some(RepoKey::new("gitlab.internal.example", "org/storage/r2/blob-gateway-worker").unwrap())
+        );
+        assert_eq!(
+            config.repo[1].repo_key(&config),
+            Some(RepoKey::github("perch-code/perch").unwrap())
+        );
+    }
+
+    #[test]
+    fn unknown_forge_or_incomplete_forge_repo_entry_is_skipped_with_a_warning() {
+        let config = Config::parse(
+            r#"
+            [[repo]]
+            forge = "missing"
+            path = "org/sub/repo"
+
+            [[repo]]
+            forge = "github"
+            "#,
+        )
+        .unwrap();
+
+        assert!(config.repo.is_empty());
+        assert_eq!(config.warnings.len(), 2);
     }
 }

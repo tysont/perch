@@ -95,17 +95,13 @@ fn positive(digits: &str) -> Option<u64> {
     digits.parse().ok().filter(|n| *n > 0)
 }
 
-/// `owner/repo`: two non-empty parts, no spaces.
+/// `owner/repo` or nested `group/subgroup/repo`: at least two non-empty parts, no spaces.
 fn is_repo(text: &str) -> bool {
-    match text.split_once('/') {
-        Some((owner, repo)) => {
-            !owner.is_empty()
-                && !repo.is_empty()
-                && !repo.contains('/')
-                && !text.contains(char::is_whitespace)
-        }
-        None => false,
-    }
+    let parts: Vec<&str> = text.split('/').collect();
+    parts.len() >= 2
+        && parts
+            .iter()
+            .all(|part| !part.is_empty() && !part.contains(char::is_whitespace))
 }
 
 #[cfg(test)]
@@ -181,7 +177,7 @@ mod tests {
         assert_eq!(parse(" # 57 ", none), bare(57));
         assert_eq!(parse("#0", none), None);
         assert_eq!(parse("slatedb#57", none), None, "not owner/repo");
-        assert_eq!(parse("a/b/c#57", none), None);
+        assert_eq!(parse("a/b/c#57", none), named("a/b/c", 57, None));
         assert_eq!(parse("a b/c#57", none), None);
         assert_eq!(parse("fence", none), None);
         assert_eq!(parse("", none), None);
