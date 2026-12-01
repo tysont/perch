@@ -10,6 +10,7 @@ pub mod config;
 pub mod config_edit;
 pub mod discussion;
 pub mod history;
+pub mod id;
 pub mod items;
 pub mod mentions;
 pub mod model;
@@ -54,6 +55,10 @@ pub use discussion::{
     ReviewCommentDraft, ReviewThreadState,
 };
 pub use history::{HistoryPage, HistoryStream, HistorySubject};
+pub use id::{
+    ChangeRefSpec, CommentKind, CommentRef, DiffRefs, DiscussionRef, ForgeId, ForgeKind,
+    GitProtocol, RemoteId, RepoKey, RepoKeyError, SubjectKey, GITHUB_COM, LOCAL_HOST,
+};
 pub use items::{
     Checkout as ItemCheckout, Diverged, Divergence, Issue, IssueCloseReason, IssueRights, Item,
     Label, Subject as ItemSubject, SubjectKind as ItemKind,

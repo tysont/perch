@@ -270,7 +270,9 @@ impl Subject {
 }
 
 /// The two kinds of subject an item can have.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum SubjectKind {
     PullRequest,
     Issue,
