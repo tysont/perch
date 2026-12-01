@@ -48,7 +48,7 @@ use floem::style::Position;
 use floem::views::{dyn_container, dyn_stack, ClipExt, Container, Decorators, Empty, Label, Stack};
 use floem::AnyView;
 use perch_git::Row;
-use perch_github::{Side as AnchorSide, ThreadOrigin};
+use perch_core::{Side as AnchorSide, ThreadOrigin};
 
 use crate::icons::{self, SidebarIcon};
 use crate::review::cards::tip_with;

@@ -3,7 +3,7 @@
 //! a window.
 
 use perch_engine::ask::{backend_for, discover, first_prompt, load_display, run_spec, PromptInput};
-use perch_github::Anchor;
+use perch_core::Anchor;
 
 /// `perch --ask [--print-prompt] owner/repo#N [path:start-end] "question"`.
 ///
@@ -42,8 +42,9 @@ async fn ask(
     print_only: bool,
 ) -> Result<(), String> {
     use perch_git::{Preparer, RepoId, Store};
-    use perch_github::config::{data_dir, home_dir};
-    use perch_github::{resolve_token, GitHub, Side};
+    use perch_core::config::{data_dir, home_dir};
+    use perch_core::Side;
+    use perch_github::{resolve_token, GitHub};
 
     let (full_name, number) = target.split_once('#').ok_or("expected owner/repo#number")?;
     let number: u64 = number.parse().map_err(|_| "bad number")?;
@@ -123,7 +124,7 @@ async fn ask(
     // its checks, an issue's from its comments.
     let discussion = match (&pr, &issue) {
         (Some(_), _) => gh.fetch_discussion(full_name, number).await.ok(),
-        (None, Some((issue, comments))) => Some(perch_github::Discussion {
+        (None, Some((issue, comments))) => Some(perch_core::Discussion {
             opened_at: issue.created_at,
             body: issue.body.clone(),
             comments: comments.clone(),
@@ -191,7 +192,7 @@ async fn ask(
         perch_engine::context::archive(d, target, &checkout.head_sha, &opener, checks.as_ref())
     });
     let dir = perch_engine::context::root(&root)
-        .join(format!("ask-{}", perch_github::comments::new_id()));
+        .join(format!("ask-{}", perch_core::comments::new_id()));
     let dir = match &archive {
         Some(archive) => match perch_engine::context::write_files(archive, &dir) {
             Ok(()) => Some(dir),
@@ -211,9 +212,9 @@ async fn ask(
     let (knowledge_dir, external_knowledge_dirs) = {
         let repo = full_name.to_string();
         let kind = if pr.is_some() {
-            perch_github::ItemKind::PullRequest
+            perch_core::ItemKind::PullRequest
         } else {
-            perch_github::ItemKind::Issue
+            perch_core::ItemKind::Issue
         };
         let cwd = checkout.worktree.clone();
         let mut read_dirs = read_dirs.clone();
