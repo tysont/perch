@@ -10,7 +10,7 @@
 use std::path::Path;
 
 use floem::prelude::*;
-use perch_github::{AgentBackend, AgentConfig, Setting};
+use perch_core::{AgentBackend, AgentConfig, Setting};
 
 use super::controls::{dropdown, list_line, select, setting_text, split_list, toggle};
 use super::{Group, Page, Row};
@@ -37,6 +37,44 @@ pub(super) fn groups(page: &Page) -> Vec<Group> {
         }
         Group::new(title(backend), rows)
     }));
+    let custom_providers = page.with_config(|c| c.agent.providers.clone());
+    if !custom_providers.is_empty() {
+        let rows: Vec<Row> = custom_providers
+            .into_iter()
+            .map(|(id, cfg)| {
+                let target = cfg
+                    .binary
+                    .as_deref()
+                    .or(cfg.base_url.as_deref())
+                    .unwrap_or("(unconfigured)");
+                let desc = format!(
+                    "adapter = {} · {} · {} env_passthrough",
+                    cfg.adapter,
+                    target,
+                    cfg.env_passthrough.len()
+                );
+                let page_c = page.clone();
+                let key = format!("agent-provider-{id}");
+                Row::new(
+                    key,
+                    format!("[agent.providers.{id}]"),
+                    move || desc.clone(),
+                    move || {
+                        super::controls::open_in_editor_button(
+                            page_c.clone(),
+                            "settings-agent-provider-open-config",
+                        )
+                        .into_any()
+                    },
+                )
+                .keywords(&["provider", "acp", "gateway", "http", "pi"])
+            })
+            .collect();
+        groups.push(
+            Group::new("Custom providers", rows)
+                .subtitle("Configured under [agent.providers.<id>] in config.toml."),
+        );
+    }
     groups
 }
 
@@ -62,10 +100,10 @@ fn slug(backend: AgentBackend) -> &'static str {
 /// The backend name string used by `AgentConfig::*_for`.
 fn backend_name(backend: AgentBackend) -> &'static str {
     match backend {
-        AgentBackend::Claude => perch_github::CLAUDE_CODE,
-        AgentBackend::Codex => perch_github::CODEX,
-        AgentBackend::Gemini => perch_github::GEMINI,
-        AgentBackend::OpenCode => perch_github::OPENCODE,
+        AgentBackend::Claude => perch_core::CLAUDE_CODE,
+        AgentBackend::Codex => perch_core::CODEX,
+        AgentBackend::Gemini => perch_core::GEMINI,
+        AgentBackend::OpenCode => perch_core::OPENCODE,
     }
 }
 

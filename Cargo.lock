@@ -3673,8 +3673,10 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 name = "perch-agent"
 version = "0.13.0"
 dependencies = [
+ "bitflags 2.13.2",
  "jiff",
  "libc",
+ "reqwest",
  "serde",
  "serde_json",
  "tempfile",
@@ -3702,7 +3704,9 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "perch-agent",
+ "perch-core",
  "perch-engine",
+ "perch-forge",
  "perch-git",
  "perch-github",
  "perch-knowledge",
@@ -3723,6 +3727,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "perch-core"
+version = "0.13.0"
+dependencies = [
+ "anyhow",
+ "directories",
+ "jiff",
+ "libc",
+ "percent-encoding",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.20",
+ "toml 0.9.12+spec-1.1.0",
+ "toml_edit 0.25.15+spec-1.1.0",
+ "tracing",
+]
+
+[[package]]
 name = "perch-engine"
 version = "0.13.0"
 dependencies = [
@@ -3732,6 +3755,11 @@ dependencies = [
  "jiff",
  "libc",
  "perch-agent",
+ "perch-core",
+ "perch-forge",
+ "perch-forge-bitbucket",
+ "perch-forge-github",
+ "perch-forge-gitlab",
  "perch-git",
  "perch-github",
  "perch-knowledge",
@@ -3750,6 +3778,83 @@ dependencies = [
 ]
 
 [[package]]
+name = "perch-forge"
+version = "0.13.0"
+dependencies = [
+ "anyhow",
+ "bitflags 2.13.2",
+ "bytes",
+ "http",
+ "jiff",
+ "percent-encoding",
+ "perch-core",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.20",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
+name = "perch-forge-bitbucket"
+version = "0.13.0"
+dependencies = [
+ "http",
+ "jiff",
+ "percent-encoding",
+ "perch-core",
+ "perch-forge",
+ "perch-forge-conformance",
+ "serde",
+ "serde_json",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "perch-forge-conformance"
+version = "0.13.0"
+dependencies = [
+ "perch-core",
+ "perch-forge",
+ "tokio",
+]
+
+[[package]]
+name = "perch-forge-github"
+version = "0.13.0"
+dependencies = [
+ "jiff",
+ "perch-core",
+ "perch-forge",
+ "perch-forge-conformance",
+ "perch-github",
+ "serde_json",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "perch-forge-gitlab"
+version = "0.13.0"
+dependencies = [
+ "base64",
+ "http",
+ "jiff",
+ "percent-encoding",
+ "perch-core",
+ "perch-forge",
+ "perch-forge-conformance",
+ "serde",
+ "serde_json",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "perch-git"
 version = "0.13.0"
 dependencies = [
@@ -3757,6 +3862,7 @@ dependencies = [
  "ignore",
  "imara-diff",
  "jiff",
+ "perch-core",
  "perch-github",
  "serde",
  "serde_json",
@@ -3773,7 +3879,6 @@ dependencies = [
  "anyhow",
  "base64",
  "bytes",
- "directories",
  "futures",
  "http",
  "http-body",
@@ -3782,15 +3887,13 @@ dependencies = [
  "libc",
  "octocrab",
  "percent-encoding",
+ "perch-core",
  "reqwest",
- "rusqlite",
  "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.20",
  "tokio",
- "toml 0.9.12+spec-1.1.0",
- "toml_edit 0.25.15+spec-1.1.0",
  "tracing",
 ]
 
@@ -3848,8 +3951,8 @@ version = "0.13.0"
 dependencies = [
  "libc",
  "perch-agent",
+ "perch-core",
  "perch-engine",
- "perch-github",
  "serde_json",
  "tempfile",
  "tokio",

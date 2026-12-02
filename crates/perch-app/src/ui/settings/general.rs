@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use floem::prelude::*;
 use floem::views::{Decorators, Stack};
-use perch_github::Setting;
+use perch_core::Setting;
 
 use super::controls::{self, choices, select, setting_text};
 use super::{Group, Page, Row};
@@ -26,8 +26,66 @@ pub(super) fn groups(page: &Page) -> Vec<Group> {
             "Applies to repositories on {}.",
             host.as_deref().unwrap_or(perch_engine::host::HERE)
         )),
+        source_forges_group(page),
         Group::new("Configuration files", files),
     ]
+}
+
+fn source_forges_group(page: &Page) -> Group {
+    let state = page.state;
+    let page_btn = page.clone();
+    let row = Row::new(
+        "forge-providers",
+        "Configured forges",
+        move || {
+            state.forges.with(|forges| {
+                if forges.is_empty() {
+                    "github.com (github) — add [forge.providers.<id>] in config.toml for GitLab or Bitbucket.".to_string()
+                } else {
+                    forges
+                        .iter()
+                        .map(|forge| {
+                            let status = match &forge.auth_status {
+                                perch_forge::ForgeAuthStatus::Connected { viewer: Some(v) } => {
+                                    format!("connected as {v}")
+                                }
+                                perch_forge::ForgeAuthStatus::Connected { viewer: None } => {
+                                    "configured".to_string()
+                                }
+                                perch_forge::ForgeAuthStatus::Unconfigured => {
+                                    "no credentials".to_string()
+                                }
+                                perch_forge::ForgeAuthStatus::Unauthorized => {
+                                    "credentials rejected".to_string()
+                                }
+                                perch_forge::ForgeAuthStatus::AccessExpired { remediation } => {
+                                    format!("access expired ({remediation})")
+                                }
+                                perch_forge::ForgeAuthStatus::Error { message } => {
+                                    format!("error: {message}")
+                                }
+                            };
+                            format!(
+                                "{} ({}, {})",
+                                forge.host,
+                                forge.kind.as_str(),
+                                status
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" · ")
+                }
+            })
+        },
+        move || {
+            controls::open_in_editor_button(page_btn.clone(), "settings-forges-open-config")
+                .into_any()
+        },
+    )
+    .keywords(&["forge", "gitlab", "bitbucket", "github", "providers"]);
+    Group::new("Source forges", vec![row]).subtitle(
+        "Configure GitHub, self-hosted GitLab, or Bitbucket under [forge.providers.<id>] in config.toml.",
+    )
 }
 
 /// `secs` as a person would say it: "30 seconds", "1 minute".
@@ -74,7 +132,7 @@ fn poll_interval(page: &Page) -> Row {
         "poll-interval",
         "Refresh interval",
         || {
-            "How often Perch checks GitHub for changes. GitHub may request a longer interval."
+            "How often Perch checks your forges for changes. A forge may request a longer interval."
                 .to_string()
         },
         control,
@@ -164,7 +222,7 @@ fn config_file(page: &Page) -> Row {
 /// With the engine on a host, this Mac's own config.toml: where `[ui]`,
 /// `[display]`, `[keybindings]` and `[remote]` are kept.
 fn client_config_file(_page: &Page) -> Row {
-    let here = || perch_github::config::config_path();
+    let here = || perch_core::config::config_path();
     let control = move || {
         Stack::horizontal((
             controls::button(
@@ -197,7 +255,7 @@ fn client_config_file(_page: &Page) -> Row {
         move || {
             let path = here()
                 .map(
-                    |path| match path.strip_prefix(perch_github::config::home_dir()) {
+                    |path| match path.strip_prefix(perch_core::config::home_dir()) {
                         Ok(rest) => format!("~/{}", rest.display()),
                         Err(_) => path.display().to_string(),
                     },

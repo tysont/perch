@@ -1,0 +1,3668 @@
+//! Config file and on-disk paths.
+
+use std::collections::BTreeMap;
+use std::path::{Component, Path, PathBuf};
+
+use serde::Deserialize;
+
+use crate::id::{ForgeId, ForgeKind, GitProtocol, RepoKey, GITHUB_COM};
+
+#[derive(Debug, Clone, Default, serde::Serialize, Deserialize)]
+pub struct Config {
+    /// Last-resort token, used only when env vars and `gh` come up empty.
+    /// Read, never written: settings go to a client as written, and the
+    /// token stays with the engine that resolves it.
+    #[serde(default, skip_serializing)]
+    pub token: Option<String>,
+    /// Floor for the poll interval. `X-Poll-Interval` may raise it, never lower it.
+    #[serde(default = "default_poll_secs")]
+    pub poll_interval_secs: u64,
+    #[serde(default)]
+    pub agent: AgentConfig,
+    /// A GitHub Enterprise host whose remotes count as GitHub, beside
+    /// github.com.
+    #[serde(default)]
+    pub github_host: Option<String>,
+    /// `[forge]` and `[forge.providers.<id>]` entries: configured source forges
+    /// (GitHub, GitHub Enterprise, GitLab, Bitbucket Cloud/Data Center),
+    /// symmetric with `[agent.providers.<id>]`. When absent, `github.com` (and
+    /// `github_host` if set) are synthesized automatically.
+    #[serde(default)]
+    pub forge: ForgeSection,
+    /// The folder a repository added by its name is cloned into, where
+    /// the engine is: the home directory with none.
+    #[serde(default)]
+    pub clone_root: Option<String>,
+    /// Base directory for Perch's branch worktrees, on the engine's machine.
+    #[serde(default)]
+    pub worktrees_dir: Option<String>,
+    /// `[[repo]]` entries: the repositories Perch knows about.
+    #[serde(default)]
+    pub repo: Vec<RepoConfig>,
+    /// `[[knowledge]]` entries: external directories to share with agent runs.
+    #[serde(default)]
+    pub knowledge: Vec<KnowledgeSource>,
+    /// `[work]`: how new work is set up in every repository.
+    #[serde(default)]
+    pub work: WorkDefaults,
+    /// `[prompts]`: optional prompt customizations. Ask, Work, and Code Review
+    /// are appended as user preferences; summary and draft prompts replace
+    /// the editorial body while Perch keeps its read-only, untrusted-data,
+    /// and output-format boundaries.
+    #[serde(default)]
+    pub prompts: PromptsConfig,
+    /// `[lsp]`: the language servers Perch runs.
+    #[serde(default)]
+    pub lsp: LspConfig,
+    /// `[display]`: how big Perch draws. Read when Perch starts; a change
+    /// made while it runs waits for a restart.
+    #[serde(default)]
+    pub display: DisplayConfig,
+    /// `[ui]`: how the window looks.
+    #[serde(default)]
+    pub ui: UiConfig,
+    /// `[keybindings]`: an action's id to the keys that run it, a string or
+    /// a list of strings, `""` or `[]` for none. Kept as raw values and read
+    /// by the app, which knows the actions and how keys are written, so one
+    /// bad entry is a warning there rather than a refused file here.
+    #[serde(default)]
+    pub keybindings: BTreeMap<String, toml::Value>,
+    /// `[remote]`: the engine on another machine the app connects to. The
+    /// client's own, as `[ui]`, `[display]` and `[keybindings]` are: read
+    /// from the file on the machine the window is on, whatever the engine.
+    #[serde(default)]
+    pub remote: RemoteConfig,
+    /// The old `[[project]]` key. Read only so `load` can refuse the file
+    /// by name: with no field for it, toml would drop the table without a
+    /// word and the reader would see an empty sidebar and no reason.
+    #[serde(default)]
+    project: Vec<toml::Value>,
+    /// Things wrong with the file that are worth one line in the status
+    /// bar. Filled by `load`, never by the file.
+    #[serde(default)]
+    pub warnings: Vec<String>,
+}
+
+/// `[forge]` configuration table, mirroring `[agent]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, Deserialize)]
+pub struct ForgeSection {
+    /// Optional default forge provider id when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_provider: Option<String>,
+    /// Keyed `[forge.providers.<id>]` entries, e.g. `[forge.providers.work-gitlab]`.
+    #[serde(default)]
+    pub providers: BTreeMap<String, ForgeProviderConfig>,
+}
+
+/// Configuration for one `[forge.providers.<id>]` table.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, Deserialize)]
+pub struct ForgeProviderConfig {
+    /// Which forge protocol this host speaks.
+    pub kind: ForgeKind,
+    /// Hostname (lowercase), e.g. `"github.com"` or `"gitlab.internal.example"`.
+    pub host: String,
+    /// Optional explicit REST API base URL; derived from `host` and `kind` when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_url: Option<String>,
+    /// Optional explicit GraphQL URL; derived from `host` and `kind` when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graphql_url: Option<String>,
+    /// Git transport preference when cloning or fetching from this forge.
+    #[serde(default)]
+    pub git_protocol: GitProtocol,
+    /// Primary forge authentication (env vars, CLI token command, or fallback token).
+    #[serde(default)]
+    pub auth: ForgeAuthConfig,
+    /// Optional corporate reverse-proxy / zero-trust access header layer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access: Option<ForgeAccessConfig>,
+    /// Optional custom CA bundle or mTLS client certificate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tls: Option<ForgeTlsConfig>,
+}
+
+/// Resolved forge provider pairing its `[forge.providers.<id>]` key with its settings.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, Deserialize)]
+pub struct ForgeConfig {
+    /// Stable identifier referenced by `[[repo]] forge = "..."`, e.g. `"work-gitlab"`.
+    pub id: ForgeId,
+    /// Which forge protocol this host speaks.
+    pub kind: ForgeKind,
+    /// Hostname (lowercase), e.g. `"github.com"` or `"gitlab.internal.example"`.
+    pub host: String,
+    /// Optional explicit REST API base URL; derived from `host` and `kind` when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_url: Option<String>,
+    /// Optional explicit GraphQL URL; derived from `host` and `kind` when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graphql_url: Option<String>,
+    /// Git transport preference when cloning or fetching from this forge.
+    #[serde(default)]
+    pub git_protocol: GitProtocol,
+    /// Primary forge authentication (env vars, CLI token command, or fallback token).
+    #[serde(default)]
+    pub auth: ForgeAuthConfig,
+    /// Optional corporate reverse-proxy / zero-trust access header layer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access: Option<ForgeAccessConfig>,
+    /// Optional custom CA bundle or mTLS client certificate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tls: Option<ForgeTlsConfig>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, Deserialize)]
+pub struct ForgeAuthConfig {
+    /// Ordered environment variable names to check for a token.
+    #[serde(default)]
+    pub token_env: Vec<String>,
+    /// Non-interactive command whose stdout is the forge token (e.g. `["glab", "config", "get", "token"]`).
+    #[serde(default)]
+    pub token_command: Vec<String>,
+    /// Last-resort static token; read from config, never serialized over the wire.
+    #[serde(default, skip_serializing)]
+    pub token: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, Deserialize)]
+pub struct ForgeAccessConfig {
+    /// Single header name to attach (paired with `header_command`), e.g. `"cf-access-token"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header_name: Option<String>,
+    /// Non-interactive command printing the header value to stdout.
+    #[serde(default)]
+    pub header_command: Vec<String>,
+    /// Non-interactive command printing a JSON object of `{ "Header": "value" }` pairs.
+    #[serde(default)]
+    pub headers_json_command: Vec<String>,
+    /// How long to cache the command output before refreshing.
+    #[serde(default = "default_access_ttl_secs")]
+    pub ttl_secs: u64,
+    /// Optional hint shown when the access session expires and needs interactive refresh.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remediation: Option<String>,
+}
+
+fn default_access_ttl_secs() -> u64 {
+    300
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, Deserialize)]
+pub struct ForgeTlsConfig {
+    /// Path to an additional PEM root CA bundle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ca_cert: Option<PathBuf>,
+    /// Path to a PEM client certificate for mTLS.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_cert: Option<PathBuf>,
+    /// Path to the matching PEM client private key for mTLS.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_key: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, Deserialize)]
+pub struct KnowledgeSource {
+    pub dir: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repos: Option<Vec<String>>,
+}
+
+impl KnowledgeSource {
+    pub fn validate(&self) -> Result<(), String> {
+        let mut parts = self.dir.components();
+        let Some(Component::Normal(first)) = parts.next() else {
+            return Err("Enter a relative directory under knowledge/".into());
+        };
+        if parts.any(|part| !matches!(part, Component::Normal(_)))
+            || self
+                .dir
+                .to_string_lossy()
+                .contains(|c: char| c == '\\' || c.is_control())
+        {
+            return Err("Enter a relative directory under knowledge/".into());
+        }
+        if ["perch", "reviews"]
+            .iter()
+            .any(|reserved| first.eq_ignore_ascii_case(reserved))
+        {
+            return Err(format!("{} is reserved by Perch", first.to_string_lossy()));
+        }
+        if let Some(repo) = self.repos.iter().flatten().find(|repo| !is_repo_path(repo)) {
+            return Err(format!(
+                "Use owner/repo or group/path for repository {repo:?}"
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn applies_to(&self, repo: &str) -> bool {
+        self.repos
+            .as_ref()
+            .is_none_or(|repos| repos.iter().any(|name| name.eq_ignore_ascii_case(repo)))
+    }
+}
+
+/// The coding agent a thread's question goes to.
+///
+/// The top-level keys mean Claude Code, as they did before there was a
+/// second backend, so an old file keeps working. Codex lives under
+/// `[agent.codex]` and Gemini, through the Antigravity CLI, under
+/// `[agent.gemini]`. A model name picks the backend: one listed only under
+/// Codex goes to Codex, one listed only under Gemini to Gemini, anything
+/// else to Claude Code.
+#[derive(Debug, Clone, serde::Serialize, Deserialize, PartialEq)]
+pub struct AgentConfig {
+    /// The Claude Code executable. Found on `PATH` unless a path is given here.
+    #[serde(default = "default_binary")]
+    pub binary: String,
+    /// Filled by startup discovery and copied into durable run provenance.
+    #[serde(default)]
+    pub binary_version: Option<String>,
+    /// What the picker starts on.
+    #[serde(default = "default_model")]
+    pub model: String,
+    /// Model for automatically rewriting PR and issue descriptions.
+    /// `None` uses the built-in preference order (Neon Medium, Opus 5.5
+    /// Medium, Astra 6.2 Medium). `Some("off")` disables automatic rewrites.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary_model: Option<String>,
+    /// Effort for automatic description rewrites (`None` defaults to `medium`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary_effort: Option<String>,
+    /// Claude Code's default effort: `low`, `medium`, `high`, `xhigh`, `max` or `ultra`.
+    #[serde(default = "default_effort")]
+    pub effort: String,
+    /// The Claude Code models the picker offers.
+    #[serde(default = "default_models")]
+    pub models: Vec<String>,
+    /// Maximum top-level Claude Code processes. Additional runs wait in
+    /// the durable FIFO queue; native subagents remain part of their parent.
+    #[serde(default = "default_max_concurrent_runs")]
+    pub max_concurrent_runs: usize,
+    /// Whether Claude Code's shell runs in its sandbox (bubblewrap and
+    /// socat on Linux, Seatbelt on macOS). On unless the file says `false`,
+    /// for a machine that is itself the boundary, such as a throwaway VM or
+    /// container. Off, read-only runs keep their git commands without that
+    /// backstop, and every command a Work run wants is a request.
+    #[serde(default = "default_sandbox")]
+    pub sandbox: bool,
+    /// Optional default provider id under `[agent.providers.<id>]`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_provider: Option<String>,
+    /// Optional lightweight provider id for summaries, rewrites, and issue drafts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary_provider: Option<String>,
+    /// Environment variable names explicitly allowed through `scrub_env` for
+    /// Claude Code (for example corporate AI gateway tokens). Forge tokens
+    /// (`GITHUB_TOKEN`, `GH_TOKEN`, `GITLAB_TOKEN`, `PERCH_GIT_TOKEN`) remain
+    /// unconditionally scrubbed.
+    #[serde(default)]
+    pub env_passthrough: Vec<String>,
+    /// Non-secret environment variables injected into Claude Code runs
+    /// (for example `ANTHROPIC_BASE_URL`).
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    /// Non-interactive commands whose trimmed stdout is injected as the named
+    /// environment variable before each run (for example dynamic gateway auth
+    /// headers such as `ANTHROPIC_CUSTOM_HEADERS`).
+    #[serde(default)]
+    pub env_commands: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub codex: CodexConfig,
+    #[serde(default)]
+    pub gemini: GeminiConfig,
+    #[serde(default)]
+    pub opencode: OpenCodeConfig,
+    /// Dynamic `[agent.providers.<id>]` entries, symmetric with `[forge.providers.<id>]`.
+    #[serde(default)]
+    pub providers: BTreeMap<String, AgentProviderConfig>,
+}
+
+/// Configuration for one `[agent.providers.<id>]` entry.
+#[derive(Debug, Clone, Default, serde::Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct AgentProviderConfig {
+    /// Protocol adapter: `"claude_stream_json"`, `"codex_app_server"`, `"gemini_stream_json"`,
+    /// `"acp"`, `"http_openai"`, or `"http_anthropic"`.
+    pub adapter: String,
+    pub binary: Option<String>,
+    pub args: Vec<String>,
+    pub base_url: Option<String>,
+    pub model: Option<String>,
+    pub models: Vec<String>,
+    pub effort: Option<String>,
+    pub max_concurrent_runs: Option<usize>,
+    pub sandbox: Option<bool>,
+    pub respect_user_config: bool,
+    pub token_env: Vec<String>,
+    pub env_passthrough: Vec<String>,
+    pub env: BTreeMap<String, String>,
+    pub env_commands: BTreeMap<String, Vec<String>>,
+}
+
+/// The second backend. Absent from an old file is the usual case: the
+/// binary is looked for, and the models come from Codex's own catalog.
+/// Naming models here pins the list instead.
+#[derive(Debug, Clone, serde::Serialize, Deserialize, PartialEq)]
+pub struct CodexConfig {
+    /// The Codex executable. Found on `PATH` unless a path is given here.
+    #[serde(default = "default_codex_binary")]
+    pub binary: String,
+    /// Filled by startup discovery and copied into durable run provenance.
+    #[serde(default)]
+    pub binary_version: Option<String>,
+    /// Codex's default effort: `low`, `medium`, `high`, `xhigh`, `max` or `ultra`.
+    #[serde(default = "default_effort")]
+    pub effort: String,
+    /// The Codex models the picker offers, after the Claude Code ones.
+    /// Empty in the file means ask Codex; empty after that means Codex
+    /// is not offered.
+    #[serde(default)]
+    pub models: Vec<String>,
+    /// Maximum top-level Codex processes.
+    #[serde(default = "default_max_concurrent_runs")]
+    pub max_concurrent_runs: usize,
+    /// Whether Codex's commands run in its sandbox, under Perch's
+    /// read-only or Work permission profile. Off uses `danger-full-access`
+    /// (`untrusted` approvals in Work; unrestricted shell in read-only
+    /// runs because Codex has no command allowlist).
+    #[serde(default = "default_sandbox")]
+    pub sandbox: bool,
+    /// The effort names each model takes, from the catalog, keyed by
+    /// model. Filled by discovery, never by the file. A model
+    /// not listed here is assumed to take every level.
+    #[serde(default)]
+    pub efforts: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub env_passthrough: Vec<String>,
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    #[serde(default)]
+    pub env_commands: BTreeMap<String, Vec<String>>,
+}
+
+/// The third backend: Gemini, through the Antigravity CLI. Like Codex, its
+/// models come from the CLI's own catalog (`agy models`) unless the file
+/// names them.
+#[derive(Debug, Clone, serde::Serialize, Deserialize, PartialEq)]
+pub struct GeminiConfig {
+    /// The `agy` executable. Found on `PATH` unless a path is given here.
+    #[serde(default = "default_gemini_binary")]
+    pub binary: String,
+    /// Filled by startup discovery and copied into durable run provenance.
+    #[serde(default)]
+    pub binary_version: Option<String>,
+    /// Gemini's default effort: `low`, `medium`, `high`, `xhigh`, `max` or `ultra`.
+    #[serde(default = "default_effort")]
+    pub effort: String,
+    /// The Gemini models the picker offers, after the others. Empty in
+    /// the file means ask agy; empty after that means Gemini is not
+    /// offered.
+    #[serde(default)]
+    pub models: Vec<String>,
+    /// Maximum top-level Gemini (`agy`) processes. Defaults to 1 so Perch
+    /// does not run `agy` in parallel unless configured to.
+    #[serde(default = "default_gemini_max_concurrent_runs")]
+    pub max_concurrent_runs: usize,
+    /// Whether Gemini's (`agy`) print-mode commands run in its terminal
+    /// sandbox. On unless the file says `false`, for a machine that is
+    /// itself the boundary, such as a container whose seccomp filter blocks
+    /// `sethostname`. Work runs always use ACP with no sandbox and ask
+    /// before each command.
+    #[serde(default = "default_sandbox")]
+    pub sandbox: bool,
+    /// The effort names each model takes, from the catalog. Filled by
+    /// discovery, never by the file.
+    #[serde(default)]
+    pub efforts: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub env_passthrough: Vec<String>,
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    #[serde(default)]
+    pub env_commands: BTreeMap<String, Vec<String>>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct OpenCodeConfig {
+    pub binary: String,
+    pub binary_version: Option<String>,
+    pub effort: String,
+    pub models: Vec<String>,
+    pub max_concurrent_runs: usize,
+    /// When true, leave the user's `OPENCODE_CONFIG` and `OPENCODE_CONFIG_DIR`
+    /// intact instead of redirecting OpenCode to an isolated Perch config dir.
+    pub respect_user_config: bool,
+    pub env_passthrough: Vec<String>,
+    pub env: BTreeMap<String, String>,
+    pub env_commands: BTreeMap<String, Vec<String>>,
+}
+
+impl Default for OpenCodeConfig {
+    fn default() -> Self {
+        Self {
+            binary: "opencode".into(),
+            binary_version: None,
+            effort: default_effort(),
+            models: Vec::new(),
+            max_concurrent_runs: default_max_concurrent_runs(),
+            respect_user_config: false,
+            env_passthrough: Vec::new(),
+            env: BTreeMap::new(),
+            env_commands: BTreeMap::new(),
+        }
+    }
+}
+
+/// The backend names, spelled as `perch-agent` spells them. Strings rather
+/// than its enum so this crate does not have to depend on it.
+pub const CLAUDE_CODE: &str = "claude-code";
+pub const CODEX: &str = "codex";
+pub const GEMINI: &str = "gemini";
+pub const OPENCODE: &str = "opencode";
+
+/// What the picker starts on when Claude Code is missing and Codex offers
+/// it: GPT-6.1-Sol.
+pub const CODEX_DEFAULT_MODEL: &str = "gpt-6.1-sol";
+
+fn default_binary() -> String {
+    "claude".into()
+}
+fn default_codex_binary() -> String {
+    "codex".into()
+}
+fn default_gemini_binary() -> String {
+    "agy".into()
+}
+fn default_model() -> String {
+    "opus".into()
+}
+fn default_effort() -> String {
+    "high".into()
+}
+fn default_models() -> Vec<String> {
+    // The aliases the CLI resolves to the latest of each tier.
+    vec![
+        "fable".into(),
+        "opus".into(),
+        "sonnet".into(),
+        "haiku".into(),
+    ]
+}
+fn default_max_concurrent_runs() -> usize {
+    4
+}
+fn default_gemini_max_concurrent_runs() -> usize {
+    1
+}
+fn default_sandbox() -> bool {
+    true
+}
+
+impl Default for AgentConfig {
+    fn default() -> Self {
+        Self {
+            binary: default_binary(),
+            binary_version: None,
+            model: default_model(),
+            summary_model: None,
+            summary_effort: None,
+            effort: default_effort(),
+            models: default_models(),
+            max_concurrent_runs: default_max_concurrent_runs(),
+            sandbox: default_sandbox(),
+            default_provider: None,
+            summary_provider: None,
+            env_passthrough: Vec::new(),
+            env: BTreeMap::new(),
+            env_commands: BTreeMap::new(),
+            codex: CodexConfig::default(),
+            gemini: GeminiConfig::default(),
+            opencode: OpenCodeConfig::default(),
+            providers: BTreeMap::new(),
+        }
+    }
+}
+
+impl Default for GeminiConfig {
+    fn default() -> Self {
+        Self {
+            binary: default_gemini_binary(),
+            binary_version: None,
+            effort: default_effort(),
+            models: Vec::new(),
+            max_concurrent_runs: default_gemini_max_concurrent_runs(),
+            sandbox: default_sandbox(),
+            efforts: BTreeMap::new(),
+            env_passthrough: Vec::new(),
+            env: BTreeMap::new(),
+            env_commands: BTreeMap::new(),
+        }
+    }
+}
+
+impl Default for CodexConfig {
+    fn default() -> Self {
+        Self {
+            binary: default_codex_binary(),
+            binary_version: None,
+            effort: default_effort(),
+            models: Vec::new(),
+            max_concurrent_runs: default_max_concurrent_runs(),
+            sandbox: default_sandbox(),
+            efforts: BTreeMap::new(),
+            env_passthrough: Vec::new(),
+            env: BTreeMap::new(),
+            env_commands: BTreeMap::new(),
+        }
+    }
+}
+
+/// Split a Perch speed suffix (`" (Fast)"` or `" (Ultrafast)"`) from a model
+/// selection string. Matches `perch_agent::ModelSpeed::split` without adding a
+/// crate dependency on `perch-agent`.
+pub fn split_model_speed(model: &str) -> (&str, Option<&'static str>) {
+    if let Some(base) = model.strip_suffix(" (Fast)") {
+        (base, Some("Fast"))
+    } else if let Some(base) = model.strip_suffix(" (Ultrafast)") {
+        (base, Some("Ultrafast"))
+    } else {
+        (model, None)
+    }
+}
+
+/// Keep the requested speed suffix when a CLI reports its resolved model name
+/// (e.g. `claude-opus-5-5` for `opus (Fast)`, or `gpt-6.2-sol` for
+/// `gpt-6.2-sol (Ultrafast)`).
+pub fn with_requested_speed(reported: &str, requested: &str) -> String {
+    if split_model_speed(reported).1.is_some() {
+        return reported.to_string();
+    }
+    match split_model_speed(requested).1 {
+        Some(speed) => format!("{reported} ({speed})"),
+        None => reported.to_string(),
+    }
+}
+
+impl AgentConfig {
+    /// Which backend runs a model. Codex or Gemini only when the name is
+    /// listed under it alone, so a name in two lists, or one nobody
+    /// lists, goes where it always went. Falls back to the base model when
+    /// a speed-suffixed model is not listed directly (for example after a
+    /// catalog fallback).
+    pub fn backend_of(&self, model: &str) -> &'static str {
+        let lookup = |candidate: &str| {
+            let claude = self.models.iter().any(|m| m == candidate);
+            let codex = self.codex.models.iter().any(|m| m == candidate);
+            let gemini = self.gemini.models.iter().any(|m| m == candidate);
+            let opencode = self.opencode.models.iter().any(|m| m == candidate);
+            (claude, codex, gemini, opencode)
+        };
+        let found = match lookup(model) {
+            (false, false, false, false) => match split_model_speed(model) {
+                (base, Some(_)) => lookup(base),
+                _ => (false, false, false, false),
+            },
+            found => found,
+        };
+        match found {
+            (false, true, false, false) => CODEX,
+            (false, false, true, false) => GEMINI,
+            (false, false, false, true) => OPENCODE,
+            _ => CLAUDE_CODE,
+        }
+    }
+
+    /// The executable for a backend name. An unknown name gets Claude
+    /// Code's, the same fallback `backend_of` makes.
+    pub fn binary_for(&self, backend: &str) -> &str {
+        match backend {
+            CODEX => &self.codex.binary,
+            GEMINI => &self.gemini.binary,
+            OPENCODE => &self.opencode.binary,
+            _ => &self.binary,
+        }
+    }
+
+    pub fn binary_version_for(&self, backend: &str) -> Option<&str> {
+        match backend {
+            CODEX => self.codex.binary_version.as_deref(),
+            GEMINI => self.gemini.binary_version.as_deref(),
+            OPENCODE => self.opencode.binary_version.as_deref(),
+            _ => self.binary_version.as_deref(),
+        }
+    }
+
+    /// What the picker lists after the Claude Code models.
+    pub fn codex_models(&self) -> &[String] {
+        &self.codex.models
+    }
+
+    /// What the picker lists after the Codex models.
+    pub fn gemini_models(&self) -> &[String] {
+        &self.gemini.models
+    }
+
+    /// The models a backend name runs, in the picker's order.
+    pub fn models_for(&self, backend: &str) -> &[String] {
+        match backend {
+            CODEX => &self.codex.models,
+            GEMINI => &self.gemini.models,
+            OPENCODE => &self.opencode.models,
+            _ => &self.models,
+        }
+    }
+
+    /// Default effort configured for a backend name.
+    pub fn effort_for(&self, backend: &str) -> &str {
+        match backend {
+            CODEX => &self.codex.effort,
+            GEMINI => &self.gemini.effort,
+            OPENCODE => &self.opencode.effort,
+            _ => &self.effort,
+        }
+    }
+
+    /// Concurrent run limit configured for a backend name (at least 1).
+    pub fn max_concurrent_runs_for(&self, backend: &str) -> usize {
+        match backend {
+            CODEX => self.codex.max_concurrent_runs,
+            GEMINI => self.gemini.max_concurrent_runs,
+            OPENCODE => self.opencode.max_concurrent_runs,
+            _ => self.max_concurrent_runs,
+        }
+        .max(1)
+    }
+
+    /// Whether a backend's OS sandbox is enabled. OpenCode has no OS
+    /// sandbox and always returns `false`.
+    pub fn sandbox_for(&self, backend: &str) -> bool {
+        match backend {
+            CODEX => self.codex.sandbox,
+            GEMINI => self.gemini.sandbox,
+            OPENCODE => false,
+            _ => self.sandbox,
+        }
+    }
+
+    fn listed_efforts(&self, model: &str) -> Option<&[String]> {
+        match self.backend_of(model) {
+            GEMINI => self.gemini.efforts.get(model).map(Vec::as_slice),
+            OPENCODE => None, // ACP advertises variants after the model is selected.
+            _ => self
+                .codex
+                .efforts
+                .get(model)
+                .or_else(|| self.codex.efforts.get(split_model_speed(model).0))
+                .map(Vec::as_slice),
+        }
+    }
+
+    /// Whether a model offers configurable effort levels. A model cataloged
+    /// with an empty list takes no effort parameter; any unlisted or non-empty
+    /// model offers efforts.
+    pub fn has_efforts(&self, model: &str) -> bool {
+        !matches!(self.listed_efforts(model), Some([]))
+    }
+
+    /// Whether a model takes an effort level. Only Codex's and Gemini's
+    /// catalogs say, and only for the models they listed; any other model
+    /// is taken to take them all. Codex runs a level a model lacks at the
+    /// nearest one it has, so this is what lets the picker say so rather
+    /// than let it happen.
+    pub fn effort_supported(&self, model: &str, effort: &str) -> bool {
+        match self.listed_efforts(model) {
+            Some(levels) => levels.iter().any(|l| l == effort),
+            None => true,
+        }
+    }
+}
+
+/// The owner reserved for repositories with no GitHub remote. Their
+/// identity is `local/<name>`, so it splits on one slash and files under
+/// two directories like any other; `parse` refuses it in `github`, so a
+/// GitHub repository cannot collide with one.
+pub const LOCAL_OWNER: &str = "local";
+
+/// Whether an identity is `local/<name>`: a repository with no GitHub
+/// remote, which no GitHub subject lookup should ask about. The owner is compared
+/// without regard to case, as identities are everywhere else.
+pub fn is_local(identity: &str) -> bool {
+    match identity.split_once('/') {
+        Some((owner, _)) => owner.eq_ignore_ascii_case(LOCAL_OWNER),
+        None => false,
+    }
+}
+
+/// `[remote]`: where the engine is. With no host, in the app, on this
+/// machine.
+#[derive(Debug, Clone, Default, serde::Serialize, Deserialize, PartialEq)]
+pub struct RemoteConfig {
+    /// An SSH host, as `ssh` is given it: a name from `~/.ssh/config`,
+    /// `user@host`, or an address. ssh's own config, keys and agent apply.
+    #[serde(default)]
+    pub host: Option<String>,
+    /// What ssh runs there, in the login shell, to reach the engine. Unset
+    /// or empty, the app runs its own `perchd` there, and sends it first
+    /// when the host has none of that build.
+    #[serde(default)]
+    pub command: Option<String>,
+}
+
+/// A host as it is typed or written, in the one form everything that
+/// names it takes: trimmed, with no `ssh://` before it and no `/` after.
+pub fn normalize_host(host: &str) -> &str {
+    let host = host.trim();
+    host.strip_prefix("ssh://")
+        .unwrap_or(host)
+        .trim_end_matches('/')
+}
+
+impl RemoteConfig {
+    /// The host to connect to, when one is named: an empty one is none.
+    /// Written as a URL, `ssh://chris@halo:2222`, it is what follows the
+    /// scheme, `chris@halo:2222`: the form everything that names the host
+    /// takes, a port after it or not.
+    pub fn host(&self) -> Option<&str> {
+        self.host
+            .as_deref()
+            .map(normalize_host)
+            .filter(|host| !host.is_empty())
+    }
+
+    /// The command ssh runs on the host as given, when one is: an empty
+    /// one is none, and the app sends and runs its own `perchd`.
+    pub fn command(&self) -> Option<&str> {
+        self.command
+            .as_deref()
+            .map(str::trim)
+            .filter(|command| !command.is_empty())
+    }
+}
+
+/// `[ui]`: how the window looks.
+#[derive(Debug, Clone, Default, serde::Serialize, Deserialize, PartialEq)]
+pub struct UiConfig {
+    /// The family code is set in, by its installed name. Off macOS only:
+    /// there it is SF Mono, as the rest of the system's code is.
+    #[serde(default)]
+    pub code_font: Option<String>,
+    /// Light or dark whatever the system says, or the system's, as it
+    /// changes.
+    #[serde(default)]
+    pub appearance: Appearance,
+    /// The app's palette, in either appearance.
+    #[serde(default)]
+    pub theme: Theme,
+}
+
+/// `[ui] appearance`.
+#[derive(Debug, Clone, Copy, Default, serde::Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Appearance {
+    /// The system's, followed as it changes. Where the system says
+    /// nothing, as on X11, light.
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl Appearance {
+    pub const ALL: [Appearance; 3] = [Appearance::System, Appearance::Light, Appearance::Dark];
+
+    /// As config.toml spells it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+}
+
+/// `[ui] theme`.
+#[derive(Debug, Clone, Copy, Default, serde::Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum Theme {
+    #[default]
+    Classic,
+    WarmLinen,
+    BlueMist,
+}
+
+impl Theme {
+    pub const ALL: [Self; 3] = [Self::Classic, Self::WarmLinen, Self::BlueMist];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Classic => "classic",
+            Self::WarmLinen => "warm-linen",
+            Self::BlueMist => "blue-mist",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Classic => "Perch Classic",
+            Self::WarmLinen => "Warm Linen",
+            Self::BlueMist => "Blue Mist",
+        }
+    }
+}
+
+/// `[lsp]`: the language servers Perch runs.
+#[derive(Debug, Clone, serde::Serialize, Deserialize, PartialEq)]
+pub struct LspConfig {
+    /// What every language server Perch runs may use between them, in
+    /// megabytes, before the ones kept for a return to an earlier item are
+    /// stopped, oldest first. The ones on show are never stopped, so the
+    /// total can stay above this.
+    #[serde(default = "default_max_memory_mb")]
+    pub max_memory_mb: u64,
+}
+
+fn default_max_memory_mb() -> u64 {
+    8 * 1024
+}
+
+impl Default for LspConfig {
+    fn default() -> Self {
+        Self {
+            max_memory_mb: default_max_memory_mb(),
+        }
+    }
+}
+
+/// `[display]`: how big Perch draws, as an editor sets a window zoom and
+/// a code font size apart.
+#[derive(Debug, Clone, serde::Serialize, Deserialize, PartialEq)]
+pub struct DisplayConfig {
+    /// Everything in the window, text, code and spacing, times this.
+    #[serde(default = "default_zoom")]
+    pub zoom: f64,
+    /// The code font, in points before `zoom`. The UI's own text keeps
+    /// its sizes; only `zoom` moves those.
+    #[serde(default = "default_code_font_size")]
+    pub code_font_size: f32,
+}
+
+pub const ZOOM_RANGE: std::ops::RangeInclusive<f64> = 0.75..=2.0;
+pub const CODE_FONT_SIZE_RANGE: std::ops::RangeInclusive<f32> = 8.0..=32.0;
+
+fn default_zoom() -> f64 {
+    1.0
+}
+fn default_code_font_size() -> f32 {
+    12.0
+}
+
+impl Default for DisplayConfig {
+    fn default() -> Self {
+        Self {
+            zoom: default_zoom(),
+            code_font_size: default_code_font_size(),
+        }
+    }
+}
+
+impl DisplayConfig {
+    /// Hold each setting to what draws: a zoom in range, and a code size
+    /// in range and whole, since the editor lays code out at a whole
+    /// size. Says what it changed, one line each.
+    fn keep_in_range(&mut self) -> Vec<String> {
+        let mut warnings = Vec::new();
+        let zoom = if self.zoom.is_finite() {
+            self.zoom.clamp(*ZOOM_RANGE.start(), *ZOOM_RANGE.end())
+        } else {
+            default_zoom()
+        };
+        if zoom != self.zoom {
+            warnings.push(format!(
+                "config.toml: [display] zoom = {} was read as {zoom}; it goes from {} to {}",
+                self.zoom,
+                ZOOM_RANGE.start(),
+                ZOOM_RANGE.end()
+            ));
+            self.zoom = zoom;
+        }
+        let size = if self.code_font_size.is_finite() {
+            self.code_font_size
+                .round()
+                .clamp(*CODE_FONT_SIZE_RANGE.start(), *CODE_FONT_SIZE_RANGE.end())
+        } else {
+            default_code_font_size()
+        };
+        if size != self.code_font_size {
+            warnings.push(format!(
+                "config.toml: [display] code_font_size = {} was read as {size}; it is a whole size from {} to {}",
+                self.code_font_size,
+                CODE_FONT_SIZE_RANGE.start(),
+                CODE_FONT_SIZE_RANGE.end()
+            ));
+            self.code_font_size = size;
+        }
+        warnings
+    }
+}
+
+/// Style rules modeled on Winston Churchill's 1940-08-09 "Brevity" memorandum
+/// to the War Cabinet (https://gist.github.com/hynek/ef638a39722cb35eab98).
+macro_rules! brevity_guidance {
+    () => {
+        "Follow Winston Churchill's 1940 \"Brevity\" memorandum:\n\
+1. Short, crisp paragraphs: set out the main points directly. Start straight into the point — no \
+`## Summary` heading and no repeating the title or line counts already shown above.\n\
+2. Appendix for heavy detail: if understanding the item genuinely requires detailed analysis, \
+numbers, migration tables, or long logs/repros, fold them into a collapsed appendix at the very \
+end (with a blank line after `</summary>`):\n\
+   <details>\n\
+   <summary>Appendix: ...</summary>\n\n\
+   ...\n\n\
+   </details>\n\
+   Omit the appendix altogether for straightforward items.\n\
+3. Aide-memoire over full-dress report: match length to complexity. Simple changes or issues \
+should be 2-4 crisp sentences or a flat list of a few short bullets — never nested bullet trees \
+and never a multi-section essay. Only add section headings when distinct themes genuinely need \
+separation.\n\
+4. Cut woolly padding: drop throat-clearing and officialese (\"This PR introduces...\", \"It is \
+also of importance to bear in mind...\", \"It is worth noting that...\", \"In order to...\", \
+\"Consideration should be given to...\", \"Overall, this is a clean...\", \"worth prioritizing\"). \
+Use short, expressive, conversational English. Never say the same thing twice across sections."
+    };
+}
+
+/// Default editorial instructions for automatic PR description rewrites
+/// (`[prompts] pr_summary`). Perch wraps this with its read-only,
+/// untrusted-data, and Markdown-only output boundaries.
+pub const DEFAULT_PR_SUMMARY_PROMPT: &str = concat!(
+    "Ground the rewrite in the actual diff rather than parroting the author. Say what changes, \
+why, and any non-obvious behavior or author context (e.g. `Closes #123`, screenshots, caveats, \
+or deliberate follow-ups). Do NOT write a file-by-file changelog or list every edited path, \
+helper, or minor cleanup — the reviewer has the file tree and diff right beside this text. Cite \
+a file or symbol in backticks only when pointing to a key entry point or risk (backticks render \
+as clickable links, so too many create visual noise). Drop PR template boilerplate (checklists, \
+template instructions, AI disclosure tables).\n\n",
+    brevity_guidance!(),
+    "\n\n",
+    "End with `## Model Assessment` (before any Appendix): 1-3 crisp sentences or short bullets \
+calling out only real risks, silent edge cases, design tradeoffs, or open questions worth a \
+reviewer's eye. Never praise or rubber-stamp the PR, never restate diff stats, and never repeat \
+anything already stated above. If nothing risky or non-obvious stands out, say so in one short \
+sentence."
+);
+
+/// Default editorial instructions for automatic GitHub issue description
+/// rewrites (`[prompts] issue_summary`). Perch wraps this with its read-only,
+/// untrusted-data, and Markdown-only output boundaries.
+pub const DEFAULT_ISSUE_SUMMARY_PROMPT: &str = concat!(
+    "Cover the core problem or request, why it matters, and only the essential context (expected \
+vs. actual behavior, key constraints, screenshots, or minimal repro steps if present). Drop issue \
+template boilerplate (blank sections, checklists, unfilled environment blocks). Fold long stack \
+traces, logs, or config dumps into a collapsed `<details>` appendix only when useful.\n\n",
+    brevity_guidance!(),
+    "\n\n",
+    "End with `## Model Assessment` (before any Appendix): 1-3 crisp sentences or short bullets on \
+scope, likely code entry point (if you checked the repo), tradeoffs, or open questions. Never \
+repeat what is already stated above and avoid generic filler."
+);
+
+/// Default editorial instructions for drafting a new pull request's title and
+/// description (`[prompts] pr_description`). Perch wraps this with its
+/// read-only, untrusted-data, and title/body output format boundaries.
+pub const DEFAULT_PR_DESCRIPTION_PROMPT: &str = "Write the title yourself from the whole change, \
+in under 72 characters, saying what it does for someone scanning a list of pull requests; don't \
+copy a commit's subject unless it already says that. Write the description in GitHub Markdown for \
+the people who will review it: what changed, why, and anything they should look at closely.";
+
+/// Default editorial instructions for drafting a GitHub issue when closing a
+/// pull request as an issue (`[prompts] issue_draft`). Perch wraps this with
+/// its read-only, untrusted-data, and title/body output format boundaries.
+pub const DEFAULT_ISSUE_DRAFT_PROMPT: &str = "Describe the bug as it stands on the base branch, \
+in your own words: what goes wrong, how to reproduce it when you can tell, and where it is, as \
+paths and line numbers on the base. Don't copy the pull request's description, don't repeat its \
+links, and don't present its patch as the fix.";
+
+/// One customizable prompt key under `[prompts]` in `config.toml`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PromptKind {
+    Ask,
+    Work,
+    Review,
+    PrSummary,
+    IssueSummary,
+    PrDescription,
+    IssueDraft,
+}
+
+impl PromptKind {
+    pub const ALL: [Self; 7] = [
+        Self::Ask,
+        Self::Work,
+        Self::Review,
+        Self::PrSummary,
+        Self::IssueSummary,
+        Self::PrDescription,
+        Self::IssueDraft,
+    ];
+
+    /// The key name under `[prompts]` in `config.toml`.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Ask => "ask",
+            Self::Work => "work",
+            Self::Review => "review",
+            Self::PrSummary => "pr_summary",
+            Self::IssueSummary => "issue_summary",
+            Self::PrDescription => "pr_description",
+            Self::IssueDraft => "issue_draft",
+        }
+    }
+
+    /// Dotted key as `present_keys` reports it.
+    pub fn present_key(self) -> &'static str {
+        match self {
+            Self::Ask => "prompts.ask",
+            Self::Work => "prompts.work",
+            Self::Review => "prompts.review",
+            Self::PrSummary => "prompts.pr_summary",
+            Self::IssueSummary => "prompts.issue_summary",
+            Self::PrDescription => "prompts.pr_description",
+            Self::IssueDraft => "prompts.issue_draft",
+        }
+    }
+
+    /// Built-in editorial default for replaceable prompts; `None` for additive
+    /// prompts (Ask, Work, Review).
+    pub fn default_body(self) -> Option<&'static str> {
+        match self {
+            Self::Ask | Self::Work | Self::Review => None,
+            Self::PrSummary => Some(DEFAULT_PR_SUMMARY_PROMPT),
+            Self::IssueSummary => Some(DEFAULT_ISSUE_SUMMARY_PROMPT),
+            Self::PrDescription => Some(DEFAULT_PR_DESCRIPTION_PROMPT),
+            Self::IssueDraft => Some(DEFAULT_ISSUE_DRAFT_PROMPT),
+        }
+    }
+}
+
+/// `[prompts]`: optional prompt customizations in `config.toml`.
+///
+/// `ask`, `work`, and `review` are additive instructions appended after
+/// Perch's built-in framing and safety boundaries. `pr_summary`,
+/// `issue_summary`, `pr_description`, and `issue_draft` replace the
+/// editorial body while Perch keeps its read-only, untrusted-data, and
+/// output-format wrappers.
+#[derive(Debug, Clone, Default, serde::Serialize, Deserialize, PartialEq, Eq)]
+pub struct PromptsConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr_summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issue_summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr_description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issue_draft: Option<String>,
+}
+
+fn non_empty_trimmed(value: &Option<String>) -> Option<&str> {
+    value.as_deref().map(str::trim).filter(|s| !s.is_empty())
+}
+
+impl PromptsConfig {
+    pub fn ask(&self) -> Option<&str> {
+        non_empty_trimmed(&self.ask)
+    }
+
+    pub fn work(&self) -> Option<&str> {
+        non_empty_trimmed(&self.work)
+    }
+
+    pub fn review(&self) -> Option<&str> {
+        non_empty_trimmed(&self.review)
+    }
+
+    pub fn pr_summary(&self) -> Option<&str> {
+        non_empty_trimmed(&self.pr_summary)
+    }
+
+    pub fn issue_summary(&self) -> Option<&str> {
+        non_empty_trimmed(&self.issue_summary)
+    }
+
+    pub fn pr_description(&self) -> Option<&str> {
+        non_empty_trimmed(&self.pr_description)
+    }
+
+    pub fn issue_draft(&self) -> Option<&str> {
+        non_empty_trimmed(&self.issue_draft)
+    }
+
+    pub fn pr_summary_or_default(&self) -> &str {
+        self.pr_summary().unwrap_or(DEFAULT_PR_SUMMARY_PROMPT)
+    }
+
+    pub fn issue_summary_or_default(&self) -> &str {
+        self.issue_summary().unwrap_or(DEFAULT_ISSUE_SUMMARY_PROMPT)
+    }
+
+    pub fn pr_description_or_default(&self) -> &str {
+        self.pr_description()
+            .unwrap_or(DEFAULT_PR_DESCRIPTION_PROMPT)
+    }
+
+    pub fn issue_draft_or_default(&self) -> &str {
+        self.issue_draft().unwrap_or(DEFAULT_ISSUE_DRAFT_PROMPT)
+    }
+
+    pub fn get(&self, kind: PromptKind) -> Option<&str> {
+        match kind {
+            PromptKind::Ask => self.ask(),
+            PromptKind::Work => self.work(),
+            PromptKind::Review => self.review(),
+            PromptKind::PrSummary => self.pr_summary(),
+            PromptKind::IssueSummary => self.issue_summary(),
+            PromptKind::PrDescription => self.pr_description(),
+            PromptKind::IssueDraft => self.issue_draft(),
+        }
+    }
+
+    /// What the Settings editor shows for `kind`: the configured override if
+    /// set, otherwise the built-in editorial default (or empty string for
+    /// additive prompts).
+    pub fn effective_text(&self, kind: PromptKind) -> &str {
+        self.get(kind).or_else(|| kind.default_body()).unwrap_or("")
+    }
+}
+
+/// `[work]`: settings for new work in any repository.
+#[derive(Debug, Clone, Default, serde::Serialize, Deserialize, PartialEq)]
+pub struct WorkDefaults {
+    /// Put before a branch name the new-work view fills in, such as
+    /// `chris/`. A name the reader types is taken as typed.
+    #[serde(default)]
+    pub branch_prefix: String,
+    /// Who decides what a Work run's sandbox refuses. `never` is taken
+    /// only from `[repo.work]`, one repository at a time.
+    #[serde(default)]
+    pub approvals: Approvals,
+    /// How many minutes a request to the reader waits before it is
+    /// denied. Unset, the engine decides: 15 in the app, 480 under
+    /// `perchd`, where nobody may be connected to answer.
+    #[serde(default)]
+    pub approval_timeout_mins: Option<u32>,
+}
+
+/// Who decides a Work run's requests to go past its sandbox.
+#[derive(Debug, Clone, Copy, Default, serde::Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Approvals {
+    /// The CLI's own automatic reviewer: Claude Code's auto permission
+    /// mode, Codex's `auto_review`. What it passes on comes to the reader.
+    #[default]
+    Auto,
+    /// Every request comes to the reader.
+    Ask,
+    /// Perch allows every request without asking. The sandbox still
+    /// holds what the run does without a request, and the protected paths
+    /// stay denied.
+    Never,
+}
+
+impl Approvals {
+    pub const ALL: [Approvals; 3] = [Approvals::Ask, Approvals::Auto, Approvals::Never];
+
+    /// What the composer's picker calls it, after Read only.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto-review",
+            Self::Ask => "Ask me",
+            Self::Never => "Allow all",
+        }
+    }
+
+    /// As config.toml and the runs table spell it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Ask => "ask",
+            Self::Never => "never",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|a| a.name() == value)
+    }
+}
+
+/// Who decides Work requests in each repository, as config.toml says:
+/// `[work] approvals`, and each `[repo.work] approvals` over it. What the
+/// window needs to show the level a repository starts on.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, Deserialize)]
+pub struct ApprovalsTable {
+    pub default: Approvals,
+    /// By identity, lowercased.
+    pub repos: std::collections::HashMap<String, Approvals>,
+}
+
+impl ApprovalsTable {
+    /// `Config::approvals_for`, from the table.
+    pub fn for_repo(&self, identity: &str) -> Approvals {
+        self.repos
+            .get(&identity.to_ascii_lowercase())
+            .copied()
+            .unwrap_or(self.default)
+    }
+}
+
+/// `[repo.work]`: what a Work run may reach outside its worktree, in one
+/// repository. Both lists are empty unless the file fills them.
+#[derive(Debug, Clone, Default, serde::Serialize, Deserialize, PartialEq)]
+pub struct RepoWork {
+    /// Directories the run may write, such as a package manager's cache.
+    /// A leading `~` is the home directory.
+    #[serde(default)]
+    pub write: Vec<String>,
+    /// Domains the run may reach, such as `index.crates.io`.
+    #[serde(default)]
+    pub network: Vec<String>,
+    /// Load the repository's own agent configuration for Work runs: its
+    /// `.claude/` settings, `.mcp.json`, `.codex/`, and agy's `.agents/`,
+    /// without which Gemini does not run there at all. What is there runs
+    /// as the reader, outside any sandbox.
+    #[serde(default)]
+    pub trust: bool,
+    /// Overrides `[work] approvals` for this repository.
+    #[serde(default)]
+    pub approvals: Option<Approvals>,
+}
+
+impl RepoWork {
+    pub fn write_paths(&self) -> Vec<PathBuf> {
+        self.write.iter().map(|w| expand_home(w)).collect()
+    }
+}
+
+/// `[repo.lsp]`: the language servers in one repository.
+#[derive(Debug, Clone, Default, serde::Serialize, Deserialize, PartialEq)]
+pub struct RepoLsp {
+    /// Start rust-analyzer and jdtls on every item here without asking,
+    /// anyone's pull request included. They run the checkout's build
+    /// scripts, proc macros and Gradle or Maven build as the reader.
+    #[serde(default)]
+    pub trust: bool,
+}
+
+/// Why a `[repo.work] write` entry is refused, if it is: it is, or holds,
+/// the home directory or Perch's own, or it is in or holds the root's git
+/// directory. A run that could write any of those could change what runs
+/// outside its sandbox: a shell profile, Perch's database, a hook.
+fn refused_write(path: &Path, root: Option<&Path>) -> Option<String> {
+    let path = normalize(path);
+    let covers = |other: &Path| other.starts_with(&path);
+    let home = home_dir();
+    if covers(&home) {
+        return Some("it is or holds the home directory".into());
+    }
+    let perch = perch_home();
+    if covers(&perch) || path.starts_with(&perch) {
+        return Some(format!("it is or is in {}", perch.display()));
+    }
+    if let Some(root) = root {
+        let git = root.join(".git");
+        if covers(&git) || path.starts_with(&git) {
+            return Some(format!("it is or is in {}", git.display()));
+        }
+    }
+    None
+}
+
+/// `.` and `..` taken out of a path without asking the disk, so
+/// `~/Code/../` reads as the home directory it is.
+fn normalize(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// Add a `[[repo]]` with one root to the end of the config file, making
+/// the file when there is none. The file's text is appended to, never
+/// rewritten, so its comments and order stay as the reader left them. A
+/// root under the home directory is written with `~`.
+pub fn append_repo(config: &Path, root: &Path) -> std::io::Result<()> {
+    let mut guard = crate::config_edit::config_write_guard(config)?;
+    guard.ensure_locked(config)?;
+
+    let home = home_dir();
+    let shown = match root.strip_prefix(&home) {
+        Ok(rest) if rest.as_os_str().is_empty() => "~".to_string(),
+        Ok(rest) => format!("~/{}", rest.display()),
+        Err(_) => root.display().to_string(),
+    };
+    let root = toml::Value::String(shown);
+    let existing = match std::fs::read_to_string(config) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e),
+    };
+    let mut updated = existing;
+    if !updated.is_empty() {
+        if !updated.ends_with('\n') {
+            updated.push('\n');
+        }
+        updated.push('\n');
+    }
+    updated.push_str(&format!("[[repo]]\nroot = {root}\n"));
+    crate::config_edit::replace_file(config, &updated)
+}
+
+/// Take out the `[[repo]]` that reads as `entry`, with the `[repo.*]`
+/// tables under it and the comment lines just above it. The rest of the
+/// file's text stays as the reader left it. False when no table in the
+/// file reads as `entry`. The file is replaced whole, keeping its
+/// permissions and any symlink, and only once what is left still loads
+/// every other repository it loaded before.
+pub fn remove_repo(config: &Path, entry: &RepoConfig) -> std::io::Result<bool> {
+    let _guard = crate::config_edit::config_write_guard(config)?;
+
+    let text = std::fs::read_to_string(config)?;
+    let Some(cut) = repo_table(&text, entry) else {
+        return Ok(false);
+    };
+    let mut left = format!("{}{}", &text[..cut.start], &text[cut.end..]);
+    if cut.end == text.len() {
+        left.truncate(left.trim_end().len());
+        if !left.is_empty() {
+            left.push('\n');
+        }
+    }
+    // Every repository that loaded before, but the one taken out, has to
+    // load after. One that was skipped may come back, as when taking out
+    // `alice/x` settles its clash with `bob/x`, or a duplicate takes the
+    // removed one's place.
+    let same = |a: &RepoConfig, b: &RepoConfig| {
+        a.github.as_deref().map(str::to_lowercase) == b.github.as_deref().map(str::to_lowercase)
+            && a.root == b.root
+            && a.name == b.name
+    };
+    let kept = match (Config::parse(&text), Config::parse(&left)) {
+        (Ok(before), Ok(after)) => {
+            let mut removed = false;
+            before.repo.iter().all(|b| {
+                if !removed && same(b, entry) {
+                    removed = true;
+                    return true;
+                }
+                after.repo.iter().any(|a| same(a, b))
+            })
+        }
+        _ => false,
+    };
+    if !kept {
+        return Err(std::io::Error::other(
+            "what was left would not have loaded the other repositories, so the file was left alone",
+        ));
+    }
+    crate::config_edit::replace_file(config, &left)?;
+    Ok(true)
+}
+
+/// Where the first `[[repo]]` that reads as `entry` sits in the file's
+/// text: from the comments over its header to the comments over the next
+/// table that is not one of its own `[repo.*]`.
+fn repo_table(text: &str, entry: &RepoConfig) -> Option<std::ops::Range<usize>> {
+    struct Line {
+        start: usize,
+        /// A header's table name, and whether it is `[[..]]`.
+        header: Option<(String, bool)>,
+        comment: bool,
+    }
+    let mut lines: Vec<Line> = Vec::new();
+    let mut at = 0;
+    for line in text.split_inclusive('\n') {
+        let trimmed = line.trim();
+        let name = |s: &str| s.replace(char::is_whitespace, "");
+        let header = if let Some(rest) = trimmed.strip_prefix("[[") {
+            rest.split_once("]]").map(|(n, _)| (name(n), true))
+        } else if let Some(rest) = trimmed.strip_prefix('[') {
+            rest.split_once(']').map(|(n, _)| (name(n), false))
+        } else {
+            None
+        };
+        lines.push(Line {
+            start: at,
+            header,
+            comment: trimmed.starts_with('#'),
+        });
+        at += line.len();
+    }
+    // Where the comment lines with no gap above line `i` start.
+    let comments_over = |i: usize| {
+        let mut top = i;
+        while top > 0 && lines[top - 1].comment {
+            top -= 1;
+        }
+        lines[top].start
+    };
+    let is_repo =
+        |header: &Option<(String, bool)>| matches!(header, Some((name, true)) if name == "repo");
+    for i in 0..lines.len() {
+        if !is_repo(&lines[i].header) {
+            continue;
+        }
+        // The next table that is not one of this entry's `[repo.*]`.
+        let next = (i + 1..lines.len()).find(|&j| match &lines[j].header {
+            Some((name, _)) => is_repo(&lines[j].header) || !name.starts_with("repo."),
+            None => false,
+        });
+        let start = comments_over(i);
+        let end = next.map_or(text.len(), comments_over);
+        let block = &text[lines[i].start..end];
+        let reads_as = Config::parse(block).is_ok_and(|c| match c.repo.as_slice() {
+            [r] => {
+                r.github.as_deref().map(str::to_lowercase)
+                    == entry.github.as_deref().map(str::to_lowercase)
+                    && r.root == entry.root
+                    && r.name == entry.name
+            }
+            _ => false,
+        });
+        if reads_as {
+            return Some(start..end);
+        }
+    }
+    None
+}
+
+/// A repository the reader follows. Its identity is `owner/repo` on
+/// GitHub, or `local/<name>` for one that lives only on this machine;
+/// either way it is compared without regard to case, and everything
+/// downstream splits it on its one slash. `name` is what the sidebar
+/// shows and nothing more.
+#[derive(Debug, Clone, Default, serde::Serialize, Deserialize, PartialEq)]
+pub struct RepoConfig {
+    /// `owner/repo` on GitHub. Absent for a repository that lives only on
+    /// this machine or is configured via `forge` + `path`.
+    #[serde(default)]
+    pub github: Option<String>,
+    /// Configured `[[forge]]` id for a non-default or non-GitHub repository.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forge: Option<String>,
+    /// Arbitrary-depth repository path on `forge`, such as
+    /// `"org/storage/r2/blob-gateway-worker"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// What the sidebar calls it. Defaults to the repo half of `github`,
+    /// else the first root's basename.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Your checkout of the repository, where Perch finds its branches
+    /// and worktrees and cuts new ones. A leading `~` is the home
+    /// directory.
+    #[serde(default)]
+    pub root: Option<String>,
+    /// The old `roots` list. `parse` takes its first entry as `root` and
+    /// empties it, so nothing past `parse` reads it.
+    #[serde(default)]
+    roots: Vec<String>,
+    /// The base branch, used when no remote HEAD says which it is.
+    #[serde(default)]
+    pub base: Option<String>,
+    /// Keep a local archive of this repository's GitHub issues and pull requests.
+    #[serde(default)]
+    pub sync_history: bool,
+    /// `[repo.work]`: what a Work run in this repository may reach beyond
+    /// its worktree.
+    #[serde(default)]
+    pub work: RepoWork,
+    /// `[repo.lsp]`: whether servers that run a checkout's code start here
+    /// without asking.
+    #[serde(default)]
+    pub lsp: RepoLsp,
+    /// The identity once known: `github` when given, else set by `resolve`
+    /// from the first root's scan.
+    #[serde(default)]
+    identity: Option<String>,
+}
+
+impl RepoConfig {
+    pub fn root_path(&self) -> Option<PathBuf> {
+        self.root.as_deref().map(expand_home)
+    }
+
+    /// The identity, once there is one: `github` when the file gave it,
+    /// else what `resolve` settled on. None for a root-only entry the
+    /// scan has not reached yet.
+    pub fn identity(&self) -> Option<&str> {
+        self.github.as_deref().or(self.identity.as_deref())
+    }
+
+    pub fn is_resolved(&self) -> bool {
+        self.identity().is_some()
+    }
+
+    /// What the sidebar shows: `name`, else the leaf segment of `path` or
+    /// `github`, else the root's basename. Empty only for an entry `parse`
+    /// would not have kept.
+    pub fn display_name(&self) -> String {
+        if let Some(name) = &self.name {
+            return name.clone();
+        }
+        if let Some(leaf) = self
+            .path
+            .as_deref()
+            .and_then(|p| p.rsplit('/').next())
+            .filter(|s| !s.is_empty())
+        {
+            return leaf.to_string();
+        }
+        if let Some((_, repo)) = self.github.as_deref().and_then(|g| g.rsplit_once('/')) {
+            return repo.to_string();
+        }
+        self.root_path()
+            .as_deref()
+            .and_then(Path::file_name)
+            .map(|base| base.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    }
+
+    /// Canonical `RepoKey` for this repository when configured or resolved.
+    pub fn repo_key(&self, config: &Config) -> Option<RepoKey> {
+        if let (Some(forge_id), Some(path)) = (&self.forge, &self.path) {
+            let forge = config.forge_by_id(forge_id)?;
+            return RepoKey::new(&forge.host, path).ok();
+        }
+        if let Some(github) = &self.github {
+            return RepoKey::github(github).ok();
+        }
+        let id = self.identity.as_deref()?;
+        if is_local(id) {
+            return RepoKey::parse_canonical(id).ok();
+        }
+        RepoKey::parse_canonical(id)
+            .ok()
+            .or_else(|| RepoKey::github(id).ok())
+    }
+
+    /// Give a root-only entry its identity: `Some(slug)` from a GitHub
+    /// remote makes it that repository, `None` makes it `local/<name>`.
+    pub fn resolve(&mut self, github: Option<String>) {
+        self.identity = Some(match github {
+            Some(slug) => slug,
+            None => format!("{LOCAL_OWNER}/{}", self.display_name()),
+        });
+    }
+
+    /// How a warning names the entry: by its `github`, else its root,
+    /// else its `name`, else as the bare table.
+    fn label(&self) -> String {
+        if let Some(github) = &self.github {
+            format!("[[repo]] github = {github:?}")
+        } else if let (Some(forge), Some(path)) = (&self.forge, &self.path) {
+            format!("[[repo]] forge = {forge:?} path = {path:?}")
+        } else if let Some(root) = &self.root {
+            format!("[[repo]] root = {root:?}")
+        } else if let Some(name) = &self.name {
+            format!("[[repo]] name = {name:?}")
+        } else {
+            "[[repo]]".to_string()
+        }
+    }
+}
+
+/// One declared repository as the sidebar needs it: the identity its items
+/// carry, and the name its section shows.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DeclaredRepo {
+    pub identity: String,
+    pub name: String,
+}
+
+impl Config {
+    /// The hosts whose remotes name a GitHub repository: github.com, and
+    /// the enterprise host when the file names one.
+    /// Where a repository added by its name is cloned, with `~` read as
+    /// `home`: `clone_root`, or `home` itself with none. One that names no
+    /// root is taken from `home`.
+    pub fn clone_root_in(&self, home: &Path) -> PathBuf {
+        match self.clone_root.as_deref().map(str::trim) {
+            None | Some("") => home.to_path_buf(),
+            Some(root) => home.join(expand_home_in(root, home)),
+        }
+    }
+
+    /// The worktree directory override, with `~` read as `home` and
+    /// relative paths based in `data_root`.
+    pub fn worktrees_dir_in(&self, data_root: &Path, home: &Path) -> Option<PathBuf> {
+        self.worktrees_dir
+            .as_deref()
+            .map(str::trim)
+            .filter(|dir| !dir.is_empty())
+            .map(|dir| data_root.join(expand_home_in(dir, home)))
+    }
+
+    pub fn github_hosts(&self) -> Vec<String> {
+        let mut hosts = vec!["github.com".to_string()];
+        if let Some(host) = self.github_host.as_deref().filter(|h| !h.is_empty()) {
+            if !host.eq_ignore_ascii_case("github.com") {
+                hosts.push(host.to_string());
+            }
+        }
+        for forge in self.forge.providers.values() {
+            if forge.kind == ForgeKind::GitHub {
+                let host = forge.host.trim();
+                if !host.is_empty() && !hosts.iter().any(|h| h.eq_ignore_ascii_case(host)) {
+                    hosts.push(host.to_string());
+                }
+            }
+        }
+        hosts
+    }
+
+    /// All configured forges, synthesizing default `github.com` (and
+    /// `github_host` when set) if not already declared under `[forge.providers.*]`.
+    pub fn resolved_forges(&self) -> Vec<ForgeConfig> {
+        let mut out: Vec<ForgeConfig> = self
+            .forge
+            .providers
+            .iter()
+            .filter(|(id, f)| !id.trim().is_empty() && !f.host.trim().is_empty())
+            .map(|(id, f)| ForgeConfig {
+                id: ForgeId::new(id.clone()),
+                kind: f.kind,
+                host: f.host.trim().to_ascii_lowercase(),
+                api_url: f.api_url.clone(),
+                graphql_url: f.graphql_url.clone(),
+                git_protocol: f.git_protocol,
+                auth: f.auth.clone(),
+                access: f.access.clone(),
+                tls: f.tls.clone(),
+            })
+            .collect();
+
+        if !out.iter().any(|f| f.host.eq_ignore_ascii_case(GITHUB_COM)) {
+            out.insert(
+                0,
+                ForgeConfig {
+                    id: ForgeId::new("github"),
+                    kind: ForgeKind::GitHub,
+                    host: GITHUB_COM.to_string(),
+                    api_url: None,
+                    graphql_url: None,
+                    git_protocol: GitProtocol::Https,
+                    auth: ForgeAuthConfig {
+                        token_env: vec!["GITHUB_TOKEN".to_string(), "GH_TOKEN".to_string()],
+                        token_command: vec![
+                            "gh".to_string(),
+                            "auth".to_string(),
+                            "token".to_string(),
+                        ],
+                        token: self.token.clone(),
+                    },
+                    access: None,
+                    tls: None,
+                },
+            );
+        }
+
+        if let Some(host) = self
+            .github_host
+            .as_deref()
+            .map(str::trim)
+            .filter(|h| !h.is_empty() && !h.eq_ignore_ascii_case(GITHUB_COM))
+        {
+            if !out.iter().any(|f| f.host.eq_ignore_ascii_case(host)) {
+                out.push(ForgeConfig {
+                    id: ForgeId::new("github-enterprise"),
+                    kind: ForgeKind::GitHub,
+                    host: host.to_ascii_lowercase(),
+                    api_url: None,
+                    graphql_url: None,
+                    git_protocol: GitProtocol::Https,
+                    auth: ForgeAuthConfig {
+                        token_env: vec!["GITHUB_TOKEN".to_string(), "GH_TOKEN".to_string()],
+                        token_command: vec![
+                            "gh".to_string(),
+                            "auth".to_string(),
+                            "token".to_string(),
+                            "--hostname".to_string(),
+                            host.to_string(),
+                        ],
+                        token: self.token.clone(),
+                    },
+                    access: None,
+                    tls: None,
+                });
+            }
+        }
+
+        out
+    }
+
+    pub fn forge_by_id(&self, id: &str) -> Option<ForgeConfig> {
+        self.resolved_forges()
+            .into_iter()
+            .find(|f| f.id.as_str().eq_ignore_ascii_case(id))
+    }
+
+    pub fn forge_for_host(&self, host: &str) -> Option<ForgeConfig> {
+        self.resolved_forges()
+            .into_iter()
+            .find(|f| f.host.eq_ignore_ascii_case(host))
+    }
+
+    /// Every configured forge host across GitHub, GitLab, and Bitbucket.
+    pub fn configured_hosts(&self) -> Vec<String> {
+        let mut hosts = Vec::new();
+        for f in self.resolved_forges() {
+            if !hosts
+                .iter()
+                .any(|h: &String| h.eq_ignore_ascii_case(&f.host))
+            {
+                hosts.push(f.host);
+            }
+        }
+        hosts
+    }
+
+    /// Whether an identity is one of the `[[repo]]` entries, `owner/repo`
+    /// or `local/<name>`. Declaring one is what makes the sidebar a section
+    /// for it. An item in a repository nobody declared is still an item.
+    pub fn is_declared(&self, identity: &str) -> bool {
+        self.entry(identity).is_some()
+    }
+
+    /// Who decides a Work run's requests in the repository with an
+    /// identity: its `[repo.work] approvals`, else `[work] approvals`.
+    pub fn approvals_for(&self, identity: &str) -> Approvals {
+        self.entry(identity)
+            .and_then(|r| r.work.approvals)
+            .unwrap_or(self.work.approvals)
+    }
+
+    /// Whether `[repo.lsp] trust` is set for the repository with an identity.
+    pub fn lsp_trusted(&self, identity: &str) -> bool {
+        self.entry(identity).is_some_and(|r| r.lsp.trust)
+    }
+
+    /// `approvals_for` for every repository at once.
+    pub fn approvals_table(&self) -> ApprovalsTable {
+        let mut repos = std::collections::HashMap::new();
+        for r in &self.repo {
+            if let (Some(id), Some(approvals)) = (r.identity(), r.work.approvals) {
+                repos.entry(id.to_ascii_lowercase()).or_insert(approvals);
+            }
+        }
+        ApprovalsTable {
+            default: self.work.approvals,
+            repos,
+        }
+    }
+
+    /// The declared root of the repository with an identity, `~` expanded.
+    /// None when nothing declares it, or the entry has none.
+    pub fn root_for(&self, identity: &str) -> Option<PathBuf> {
+        self.entry(identity).and_then(RepoConfig::root_path)
+    }
+
+    /// The identities in config order, which is the order the sidebar uses.
+    /// A root-only entry is left out until `resolve` has given it one.
+    pub fn declared(&self) -> Vec<String> {
+        self.repo
+            .iter()
+            .filter_map(|r| r.identity().map(str::to_string))
+            .collect()
+    }
+
+    /// GitHub repositories that opted into background history sync.
+    pub fn history_sync_repos(&self) -> impl Iterator<Item = &str> {
+        self.repo
+            .iter()
+            .filter(|r| r.sync_history)
+            .filter_map(RepoConfig::identity)
+            .filter(|identity| !is_local(identity))
+    }
+
+    /// The resolved entries as the sidebar needs them, in config order.
+    pub fn declared_repos(&self) -> Vec<DeclaredRepo> {
+        self.repo
+            .iter()
+            .filter_map(|r| {
+                r.identity().map(|id| DeclaredRepo {
+                    identity: id.to_string(),
+                    name: r.display_name(),
+                })
+            })
+            .collect()
+    }
+
+    /// What the sidebar calls an identity: its entry's name, or the
+    /// identity itself when nothing declares it.
+    pub fn display_name(&self, identity: &str) -> String {
+        match self.entry(identity) {
+            Some(r) => r.display_name(),
+            None => identity.to_string(),
+        }
+    }
+
+    /// After every entry is resolved: a later entry whose identity repeats
+    /// an earlier one's is dropped with a warning naming both. `parse`
+    /// already refused a repeated `github`, so what lands here is a
+    /// root-only entry whose checkout turned out to be of a repository
+    /// declared above it.
+    pub fn drop_repeated_identities(&mut self) {
+        let mut kept: Vec<RepoConfig> = Vec::new();
+        for r in std::mem::take(&mut self.repo) {
+            let repeated = r.identity().and_then(|id| {
+                let first = kept
+                    .iter()
+                    .find(|k| k.identity().is_some_and(|kid| kid.eq_ignore_ascii_case(id)))?;
+                Some((id, first))
+            });
+            match repeated {
+                Some((id, first)) => self.warnings.push(format!(
+                    "config.toml: {} is {id}, which {} already declares; the later entry was skipped",
+                    r.label(),
+                    first.label()
+                )),
+                None => kept.push(r),
+            }
+        }
+        self.repo = kept;
+    }
+
+    fn entry(&self, identity: &str) -> Option<&RepoConfig> {
+        self.repo.iter().find(|r| {
+            r.identity()
+                .is_some_and(|id| id.eq_ignore_ascii_case(identity))
+        })
+    }
+}
+
+/// Whether a name is `owner/repo`: one slash, something on each side.
+fn is_full_name(name: &str) -> bool {
+    match name.split_once('/') {
+        Some((owner, repo)) => !owner.is_empty() && !repo.is_empty() && !repo.contains('/'),
+        None => false,
+    }
+}
+
+/// Whether a repository path has at least two clean path segments (supports
+/// both `owner/repo` and arbitrary-depth GitLab subgroup paths like
+/// `org/team/sub/repo`).
+pub fn is_repo_path(path: &str) -> bool {
+    let parts: Vec<&str> = path.split('/').collect();
+    parts.len() >= 2
+        && parts.iter().all(|part| {
+            !part.is_empty()
+                && part.trim() == *part
+                && *part != "."
+                && *part != ".."
+                && !part.contains(|c: char| c == '\\' || c.is_control() || c.is_whitespace())
+        })
+}
+
+pub fn home_dir() -> PathBuf {
+    directories::BaseDirs::new()
+        .map(|b| b.home_dir().to_path_buf())
+        .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+fn expand_home(path: &str) -> PathBuf {
+    expand_home_in(path, &home_dir())
+}
+
+/// `path` with a leading `~` read as `home`: another machine's, for a
+/// path from its config.
+pub fn expand_home_in(path: &str, home: &Path) -> PathBuf {
+    match path.strip_prefix("~/") {
+        Some(rest) => home.join(rest),
+        None if path == "~" => home.to_path_buf(),
+        None => PathBuf::from(path),
+    }
+}
+
+fn default_poll_secs() -> u64 {
+    60
+}
+
+impl Config {
+    pub fn load() -> Self {
+        let Some(path) = config_path() else {
+            return Self::fallback();
+        };
+        Self::load_from(&path)
+    }
+
+    /// The config in `path`, or the defaults when it cannot be read.
+    pub fn load_from(path: &Path) -> Self {
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return Self::fallback();
+        };
+        match Self::parse(&text) {
+            Ok(c) => c,
+            Err(e) => {
+                tracing::warn!(path = %path.display(), error = %e, "ignoring malformed config");
+                Self::fallback()
+            }
+        }
+    }
+
+    /// The config in `path`, or why it can't be had: the file can't be
+    /// read, or doesn't parse. Unlike `load_from` it never falls back to
+    /// the defaults over a broken file, so a caller can say what is wrong
+    /// and keep what it had. A missing file is the defaults, as it is at
+    /// startup.
+    pub fn read(path: &Path) -> Result<Self, String> {
+        match std::fs::read_to_string(path) {
+            Ok(text) => Self::parse_text(&text),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::fallback()),
+            Err(e) => Err(format!("can't read {}: {e}", path.display())),
+        }
+    }
+
+    /// The text of a config file as a config, or one line saying where and
+    /// why it doesn't parse.
+    pub fn parse_text(text: &str) -> Result<Self, String> {
+        Self::parse(text).map_err(|e| toml_error_line(text, e.span(), e.message()))
+    }
+
+    /// The file's text as a config. A file that still declares its
+    /// repositories under `[[project]]` is not loaded at all: the fallback
+    /// comes back with one warning naming the new key. Taking everything but
+    /// that table would look like a config with no repositories, which is
+    /// harder to notice than one with none of the reader's settings and a
+    /// line saying why.
+    pub fn parse(text: &str) -> Result<Self, toml::de::Error> {
+        let mut c = toml::from_str::<Config>(text)?;
+        // What startup fills in travels with the config to a window over
+        // the wire, so it is a field serde reads; the file never sets it.
+        c.forget_derived();
+        if !c.project.is_empty() {
+            let mut refused = Self::fallback();
+            refused.warnings.push(
+                "config.toml: [[project]] is no longer read; declare each repository as [[repo]] with github = \"owner/repo\". The file was not loaded."
+                    .to_string(),
+            );
+            return Ok(refused);
+        }
+        c.keep_well_formed_repos();
+        let mut seen = std::collections::HashSet::new();
+        c.knowledge.retain(|source| {
+            let problem = source.validate().err().or_else(|| {
+                (!seen.insert(source.dir.clone())).then(|| "the directory appears twice".into())
+            });
+            if let Some(problem) = problem {
+                c.warnings.push(format!(
+                    "config.toml: [[knowledge]] dir = {:?} was skipped: {problem}",
+                    source.dir
+                ));
+                false
+            } else {
+                true
+            }
+        });
+        let display = c.display.keep_in_range();
+        c.warnings.extend(display);
+        if c.work.approvals == Approvals::Never {
+            c.work.approvals = Approvals::Auto;
+            c.warnings.push(
+                "config.toml: [work] approvals = \"never\" was read as \"auto\"; set it under a repository's [repo.work] instead"
+                    .to_string(),
+            );
+        }
+        if c.work.approval_timeout_mins == Some(0) {
+            c.work.approval_timeout_mins = None;
+            c.warnings.push(
+                "config.toml: [work] approval_timeout_mins = 0 was left out; a request needs at least a minute to be answered"
+                    .to_string(),
+            );
+        }
+        Ok(c)
+    }
+
+    /// Drop a `[[repo]]` that could not be identified or scanned, with a
+    /// warning naming it, and let the rest of the file load. A `github`
+    /// that is not `owner/repo` would not split the way everything
+    /// downstream splits an identity; the owner `local` is kept for
+    /// repositories with no GitHub remote; an entry with neither `github`
+    /// nor root has nothing to identify and nothing to scan; and two entries
+    /// with the same `github`, or two the sidebar would call the same
+    /// thing, are one repository or an ambiguity, so the later one goes.
+    ///
+    /// A file from before `github` existed said `name = "owner/repo"`.
+    /// That reads as `github` when nothing else set it, with a notice, so
+    /// nothing breaks on upgrade.
+    ///
+    /// An entry with `github` has its identity from here on. One with only
+    /// a root waits for the scan to say whether its checkout is on GitHub.
+    ///
+    /// A file from before `root` said `roots = [..]`. Its first entry reads
+    /// as `root`, with a notice when there were more, which are not read.
+    /// Clear what discovery and `resolve` fill in, should the file name
+    /// it: those are serde fields only so a config can cross the wire.
+    fn forget_derived(&mut self) {
+        self.warnings.clear();
+        self.agent.binary_version = None;
+        self.agent.codex.binary_version = None;
+        self.agent.codex.efforts.clear();
+        self.agent.gemini.binary_version = None;
+        self.agent.gemini.efforts.clear();
+        self.agent.opencode.binary_version = None;
+        for repo in &mut self.repo {
+            repo.identity = None;
+        }
+    }
+
+    fn keep_well_formed_repos(&mut self) {
+        let mut kept: Vec<RepoConfig> = Vec::new();
+        for mut r in std::mem::take(&mut self.repo) {
+            let roots = std::mem::take(&mut r.roots);
+            match (&r.root, roots.as_slice()) {
+                (_, []) => {}
+                (Some(root), _) => self.warnings.push(format!(
+                    "config.toml: [[repo]] root = {root:?} also has roots = {roots:?}, which was not read"
+                )),
+                (None, [only]) => r.root = Some(only.clone()),
+                (None, [first, ..]) => {
+                    self.warnings.push(format!(
+                        "config.toml: [[repo]] roots = {roots:?} was read as root = {first:?}; a repository has one root now"
+                    ));
+                    r.root = Some(first.clone());
+                }
+            }
+            if r.github.is_none()
+                && r.forge.is_none()
+                && r.path.is_none()
+                && r.name.as_deref().is_some_and(|n| n.contains('/'))
+            {
+                let old = r.name.take().unwrap_or_default();
+                self.warnings.push(format!(
+                    "config.toml: [[repo]] name = {old:?} was read as github = {old:?}; the key is now github, and name is what the sidebar shows"
+                ));
+                r.github = Some(old);
+            }
+            if let Some(github) = r.github.as_deref().filter(|g| !is_full_name(g)) {
+                self.warnings.push(format!(
+                    "config.toml: [[repo]] github = {github:?} is not owner/repo; the entry was skipped"
+                ));
+                continue;
+            }
+            if r.github.as_deref().is_some_and(is_local) {
+                self.warnings.push(format!(
+                    "config.toml: {} has the owner {LOCAL_OWNER}, which is reserved for repositories with no GitHub remote; the entry was skipped",
+                    r.label()
+                ));
+                continue;
+            }
+            match (r.forge.as_deref(), r.path.as_deref()) {
+                (Some(forge_id), Some(path)) => {
+                    let Some(forge) = self.forge_by_id(forge_id) else {
+                        self.warnings.push(format!(
+                            "config.toml: {} names unknown forge {forge_id:?}; the entry was skipped",
+                            r.label()
+                        ));
+                        continue;
+                    };
+                    if !is_repo_path(path) {
+                        self.warnings.push(format!(
+                            "config.toml: [[repo]] path = {path:?} is not a valid repository path; the entry was skipped"
+                        ));
+                        continue;
+                    }
+                    if let Ok(key) = RepoKey::new(&forge.host, path) {
+                        r.identity = Some(key.canonical());
+                    }
+                }
+                (Some(_), None) | (None, Some(_)) => {
+                    self.warnings.push(format!(
+                        "config.toml: {} must set both forge and path together; the entry was skipped",
+                        r.label()
+                    ));
+                    continue;
+                }
+                (None, None) => {}
+            }
+            if r.github.is_none() && r.identity.is_none() && r.root.is_none() {
+                self.warnings.push(format!(
+                    "config.toml: {} has neither github nor root, so there is nothing to identify or scan; the entry was skipped",
+                    r.label()
+                ));
+                continue;
+            }
+            if let Some(first) = kept.iter().find(|k| {
+                k.identity()
+                    .zip(r.identity())
+                    .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
+            }) {
+                self.warnings.push(format!(
+                    "config.toml: {} repeats {}; the later entry was skipped",
+                    r.label(),
+                    first.label()
+                ));
+                continue;
+            }
+            let name = r.display_name();
+            if let Some(first) = kept
+                .iter()
+                .find(|k| k.display_name().eq_ignore_ascii_case(&name))
+            {
+                self.warnings.push(format!(
+                    "config.toml: {} and {} would both show as {name:?}; give one of them a name. The later entry was skipped",
+                    r.label(),
+                    first.label()
+                ));
+                continue;
+            }
+            let root = r.root_path();
+            let label = r.label();
+            let warnings = &mut self.warnings;
+            r.work.write.retain(|entry| {
+                match refused_write(&expand_home(entry), root.as_deref()) {
+                    Some(why) => {
+                        warnings.push(format!(
+                        "config.toml: {label} [repo.work] write = {entry:?} was left out: {why}"
+                    ));
+                        false
+                    }
+                    None => true,
+                }
+            });
+            kept.push(r);
+        }
+        self.repo = kept;
+    }
+
+    fn fallback() -> Self {
+        Config {
+            token: None,
+            poll_interval_secs: default_poll_secs(),
+            agent: AgentConfig::default(),
+            github_host: None,
+            forge: ForgeSection::default(),
+            clone_root: None,
+            worktrees_dir: None,
+            repo: Vec::new(),
+            knowledge: Vec::new(),
+            work: WorkDefaults::default(),
+            prompts: PromptsConfig::default(),
+            lsp: LspConfig::default(),
+            display: DisplayConfig::default(),
+            ui: UiConfig::default(),
+            keybindings: BTreeMap::new(),
+            remote: RemoteConfig::default(),
+            project: Vec::new(),
+            warnings: Vec::new(),
+        }
+    }
+}
+
+/// A TOML error as one line, `line 3: expected ...`, for a notice or a
+/// banner. Both toml and toml_edit render a multi-line snippet, which reads
+/// badly anywhere but a terminal.
+pub fn toml_error_line(text: &str, span: Option<std::ops::Range<usize>>, message: &str) -> String {
+    let message = message.trim();
+    match span {
+        Some(span) => {
+            let at = span.start.min(text.len());
+            let line = text.as_bytes()[..at]
+                .iter()
+                .filter(|&&b| b == b'\n')
+                .count()
+                + 1;
+            format!("line {line}: {message}")
+        }
+        None => message.to_string(),
+    }
+}
+
+/// Perch's data directory: `$PERCH_HOME`, else `~/.perch`.
+///
+/// Under it: `config.toml`, `perch.db`, `avatars/`, `repos/`, `homes/`,
+/// `updates/`, and `worktrees/` by default.
+pub fn perch_home() -> PathBuf {
+    match std::env::var_os("PERCH_HOME").filter(|v| !v.is_empty()) {
+        Some(dir) => expand_home(&dir.to_string_lossy()),
+        None => home_dir().join(".perch"),
+    }
+}
+
+pub fn config_path() -> Option<PathBuf> {
+    Some(perch_home().join("config.toml"))
+}
+
+/// The home, made if it is not there yet.
+pub fn data_dir() -> Option<PathBuf> {
+    let dir = perch_home();
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir)
+}
+
+pub fn db_path() -> Option<PathBuf> {
+    Some(data_dir()?.join("perch.db"))
+}
+
+pub fn avatar_dir() -> Option<PathBuf> {
+    let dir = data_dir()?.join("avatars");
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn knowledge_sources_are_opt_in_and_keep_their_repository_scope() {
+        let config = Config::parse_text(
+            r#"
+[[knowledge]]
+dir = "discord/slatedb"
+repos = ["SlateDB/SlateDB", "local/widgets"]
+
+[[knowledge]]
+dir = "notes"
+
+[[knowledge]]
+dir = "disabled"
+repos = []
+
+[[knowledge]]
+dir = "discord//slatedb/"
+
+[[knowledge]]
+dir = "Perch/repos"
+
+[[knowledge]]
+dir = "reviews"
+
+[[knowledge]]
+dir = "discord/../../outside"
+
+[[knowledge]]
+dir = "/outside"
+
+[[knowledge]]
+dir = "invalid-repo"
+repos = ["*"]
+"#,
+        )
+        .unwrap();
+        assert_eq!(config.warnings.len(), 6, "{:?}", config.warnings);
+        let [discord, notes, disabled] = config.knowledge.as_slice() else {
+            panic!("{:?}", config.knowledge);
+        };
+        assert_eq!(discord.dir, Path::new("discord/slatedb"));
+        assert!(discord.applies_to("slatedb/slatedb"));
+        assert!(discord.applies_to("local/widgets"));
+        assert!(!discord.applies_to("perch-code/perch"));
+        assert!(notes.applies_to("perch-code/perch"));
+        assert!(!disabled.applies_to("perch-code/perch"));
+    }
+
+    /// A command spelled out is run as given. With none, or an empty one,
+    /// the app runs its own engine. What a file from before still says of
+    /// which `perchd` to send is read past.
+    #[test]
+    fn remote_reads_old_and_new_files() {
+        let remote = |text: &str| Config::parse_text(text).unwrap().remote;
+        let old = remote("[remote]\nhost = \"halo\"\ncommand = \"perchd bridge\"\n");
+        assert_eq!(old.host(), Some("halo"));
+        assert_eq!(old.command(), Some("perchd bridge"));
+        assert_eq!(remote("[remote]\nhost = \"halo\"\n").command(), None);
+        assert_eq!(remote("[remote]\ncommand = \"  \"\n").command(), None);
+        let before = remote(
+            "[remote]\nhost = \"halo\"\nperchd = \"~/Downloads/perchd\"\nperchd_on_host = \"~/code/perch/target/debug/perchd\"\n",
+        );
+        assert_eq!(before.host(), Some("halo"));
+        assert_eq!(before.command(), None);
+        for (written, host) in [
+            ("ssh://chris@halo:2222", "chris@halo:2222"),
+            ("ssh://halo/", "halo"),
+            (" chris@halo:2222 ", "chris@halo:2222"),
+        ] {
+            let config = remote(&format!("[remote]\nhost = {written:?}\n"));
+            assert_eq!(config.host(), Some(host));
+        }
+        assert_eq!(remote("[remote]\nhost = \"ssh://\"\n").host(), None);
+        assert_eq!(remote(""), RemoteConfig::default());
+    }
+
+    #[test]
+    fn a_repository_is_appended_and_the_file_before_it_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("perch").join("config.toml");
+
+        append_repo(&path, Path::new("/srv/notes")).unwrap();
+        let first = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(first, "[[repo]]\nroot = \"/srv/notes\"\n");
+
+        let mine = "# mine\npoll_interval_secs = 30\n\n[agent]\nmodel = \"opus\"";
+        std::fs::write(&path, mine).unwrap();
+        append_repo(&path, &home_dir().join("Code").join("wid\"gets")).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with(mine), "{text}");
+        assert!(
+            text.ends_with("\n\n[[repo]]\nroot = '~/Code/wid\"gets'\n"),
+            "{text}"
+        );
+        let config = Config::parse(&text).unwrap();
+        assert_eq!(config.poll_interval_secs, 30);
+        assert_eq!(config.agent.model, "opus");
+        assert_eq!(config.repo.len(), 1);
+        assert_eq!(
+            config.repo[0].root_path(),
+            Some(home_dir().join("Code").join("wid\"gets"))
+        );
+    }
+
+    #[test]
+    fn a_repository_is_taken_out_with_its_tables_and_comments_and_the_rest_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let text = "# mine\npoll_interval_secs = 30\n\n[[repo]]\ngithub = \"a/one\"\n\n# the notes\n[[repo]]\nroot = \"/srv/notes\"\n[repo.work]\napprovals = \"ask\"\n\n# about two\n[[repo]]\ngithub = \"a/two\"\n\n[agent]\nmodel = \"opus\"\n";
+        std::fs::write(&path, text).unwrap();
+        let notes = Config::parse(text).unwrap().repo[1].clone();
+
+        assert!(remove_repo(&path, &notes).unwrap());
+        let left = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(
+            left,
+            "# mine\npoll_interval_secs = 30\n\n[[repo]]\ngithub = \"a/one\"\n\n# about two\n[[repo]]\ngithub = \"a/two\"\n\n[agent]\nmodel = \"opus\"\n"
+        );
+        let config = Config::parse(&left).unwrap();
+        assert_eq!(config.declared(), ["a/one", "a/two"]);
+        assert_eq!(config.agent.model, "opus");
+
+        // Gone already: nothing reads as it, and the file is left alone.
+        assert!(!remove_repo(&path, &notes).unwrap());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), left);
+    }
+
+    #[test]
+    fn the_last_repository_goes_without_leaving_blank_lines() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(
+            &path,
+            "[[repo]]\ngithub = \"a/one\"\n\n[[repo]]\nname = \"a/two\"\n\n",
+        )
+        .unwrap();
+        // A `name = "owner/repo"` from before `github` reads as the github.
+        let two = Config::parse(&std::fs::read_to_string(&path).unwrap())
+            .unwrap()
+            .repo[1]
+            .clone();
+        assert_eq!(two.github.as_deref(), Some("a/two"));
+
+        assert!(remove_repo(&path, &two).unwrap());
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "[[repo]]\ngithub = \"a/one\"\n"
+        );
+        let one = Config::parse("[[repo]]\ngithub = \"A/One\"\n")
+            .unwrap()
+            .repo[0]
+            .clone();
+        assert!(remove_repo(&path, &one).unwrap());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "");
+    }
+
+    #[test]
+    fn taking_out_a_repository_lets_the_one_it_clashed_with_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let text = "[[repo]]\ngithub = \"alice/x\"\n\n[[repo]]\ngithub = \"bob/x\"\n";
+        std::fs::write(&path, text).unwrap();
+        // Both would show as "x", so only alice/x loads.
+        let config = Config::parse(text).unwrap();
+        assert_eq!(config.declared(), ["alice/x"]);
+        let alice = config.repo[0].clone();
+
+        assert!(remove_repo(&path, &alice).unwrap());
+        let left = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(left, "[[repo]]\ngithub = \"bob/x\"\n");
+        assert_eq!(Config::parse(&left).unwrap().declared(), ["bob/x"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn taking_out_a_repository_writes_through_a_symlinked_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("dotfiles.toml");
+        std::fs::write(
+            &real,
+            "[[repo]]\ngithub = \"a/one\"\n\n[[repo]]\ngithub = \"a/two\"\n",
+        )
+        .unwrap();
+        let link = dir.path().join("config.toml");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let two = Config::parse(&std::fs::read_to_string(&link).unwrap())
+            .unwrap()
+            .repo[1]
+            .clone();
+
+        assert!(remove_repo(&link, &two).unwrap());
+        assert!(std::fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(
+            std::fs::read_to_string(&real).unwrap(),
+            "[[repo]]\ngithub = \"a/one\"\n"
+        );
+    }
+
+    #[test]
+    fn work_approvals_are_automatic_unless_the_file_says_ask() {
+        assert_eq!(Config::parse("").unwrap().work.approvals, Approvals::Auto);
+        let ask = Config::parse("[work]\napprovals = \"ask\"\n").unwrap();
+        assert_eq!(ask.work.approvals, Approvals::Ask);
+    }
+
+    #[test]
+    fn never_asking_is_per_repository() {
+        let config = Config::parse(
+            "[work]\napprovals = \"ask\"\n\n[[repo]]\ngithub = \"a/one\"\n[repo.work]\napprovals = \"never\"\n\n[[repo]]\ngithub = \"a/two\"\n",
+        )
+        .unwrap();
+        assert_eq!(config.approvals_for("a/one"), Approvals::Never);
+        assert_eq!(config.approvals_for("A/One"), Approvals::Never);
+        assert_eq!(config.approvals_for("a/two"), Approvals::Ask);
+        assert_eq!(config.approvals_for("a/undeclared"), Approvals::Ask);
+        let table = config.approvals_table();
+        for repo in ["a/one", "A/One", "a/two", "a/undeclared"] {
+            assert_eq!(table.for_repo(repo), config.approvals_for(repo), "{repo}");
+        }
+        assert!(config.warnings.is_empty(), "{:?}", config.warnings);
+
+        let global = Config::parse("[work]\napprovals = \"never\"\n").unwrap();
+        assert_eq!(global.work.approvals, Approvals::Auto);
+        assert_eq!(global.warnings.len(), 1, "{:?}", global.warnings);
+    }
+
+    #[test]
+    fn language_server_trust_is_per_repository() {
+        let config = Config::parse(
+            "[[repo]]\ngithub = \"a/one\"\n[repo.lsp]\ntrust = true\n\n[[repo]]\ngithub = \"a/two\"\n[repo.work]\ntrust = true\n",
+        )
+        .unwrap();
+        assert!(config.lsp_trusted("a/one"));
+        assert!(config.lsp_trusted("A/One"));
+        assert!(
+            !config.lsp_trusted("a/two"),
+            "[repo.work] trust is for agents"
+        );
+        assert!(!config.lsp_trusted("a/undeclared"));
+        assert!(config.warnings.is_empty(), "{:?}", config.warnings);
+    }
+
+    #[test]
+    fn the_approval_wait_is_read_and_zero_left_out() {
+        assert_eq!(Config::parse("").unwrap().work.approval_timeout_mins, None);
+        let set = Config::parse("[work]\napproval_timeout_mins = 30\n").unwrap();
+        assert_eq!(set.work.approval_timeout_mins, Some(30));
+        let zero = Config::parse("[work]\napproval_timeout_mins = 0\n").unwrap();
+        assert_eq!(zero.work.approval_timeout_mins, None);
+        assert!(
+            zero.warnings[0].contains("approval_timeout_mins = 0"),
+            "{:?}",
+            zero.warnings
+        );
+    }
+
+    #[test]
+    fn work_settings_are_read_and_a_dangerous_write_left_out() {
+        let text = r#"
+[work]
+branch_prefix = "chris/"
+
+[[repo]]
+root = "/srv/notes"
+
+[repo.work]
+write = ["~/.cargo/registry", "~", "/", "/srv/notes/.git/hooks", "/srv/notes/.git/..", "~/Code/../.perch"]
+network = ["index.crates.io"]
+"#;
+        let config = Config::parse(text).unwrap();
+        assert_eq!(config.work.branch_prefix, "chris/");
+        let work = &config.repo[0].work;
+        assert_eq!(work.write, ["~/.cargo/registry"]);
+        assert_eq!(work.write_paths(), [home_dir().join(".cargo/registry")]);
+        assert_eq!(work.network, ["index.crates.io"]);
+        assert_eq!(config.warnings.len(), 5, "{:?}", config.warnings);
+        assert!(
+            config.warnings[0]
+                .contains("write = \"~\" was left out: it is or holds the home directory"),
+            "{:?}",
+            config.warnings
+        );
+        assert!(
+            config.warnings[2].contains("/srv/notes/.git"),
+            "{:?}",
+            config.warnings
+        );
+    }
+
+    #[test]
+    fn the_home_follows_the_variable_and_holds_everything() {
+        // Set and unset in one test, since the variable is process-wide.
+        std::env::set_var("PERCH_HOME", "/tmp/perch-test-home");
+        assert_eq!(perch_home(), PathBuf::from("/tmp/perch-test-home"));
+        assert_eq!(
+            config_path(),
+            Some(PathBuf::from("/tmp/perch-test-home/config.toml"))
+        );
+        std::env::set_var("PERCH_HOME", "~/elsewhere");
+        assert_eq!(perch_home(), home_dir().join("elsewhere"));
+        std::env::remove_var("PERCH_HOME");
+        assert_eq!(perch_home(), home_dir().join(".perch"));
+    }
+
+    #[test]
+    fn an_old_config_still_parses() {
+        let c: Config = toml::from_str("poll_interval_secs = 30").unwrap();
+        assert_eq!(c.poll_interval_secs, 30);
+        assert!(c.repo.is_empty());
+    }
+
+    #[test]
+    fn the_agent_section_defaults_and_overrides() {
+        let c: Config = toml::from_str("").unwrap();
+        assert_eq!(c.agent.binary, "claude");
+        assert_eq!(c.agent.model, "opus");
+        assert_eq!(c.agent.effort, "high");
+        assert_eq!(c.agent.models, vec!["fable", "opus", "sonnet", "haiku"]);
+        assert_eq!(c.agent.max_concurrent_runs, 4);
+        let c: Config = toml::from_str(
+            "[agent]\nbinary = \"/opt/claude\"\neffort = \"low\"\nmax_concurrent_runs = 7",
+        )
+        .unwrap();
+        assert_eq!(c.agent.binary, "/opt/claude");
+        assert_eq!(c.agent.effort, "low");
+        assert_eq!(c.agent.model, "opus");
+        assert_eq!(c.agent.max_concurrent_runs, 7);
+    }
+
+    #[test]
+    fn the_code_font_is_unset_unless_named() {
+        assert_eq!(Config::fallback().ui.code_font, None);
+        let c: Config = toml::from_str("[ui]\ncode_font = \"Fira Code\"").unwrap();
+        assert_eq!(c.ui.code_font.as_deref(), Some("Fira Code"));
+    }
+
+    #[test]
+    fn the_appearance_is_the_systems_unless_named() {
+        assert_eq!(Config::fallback().ui.appearance, Appearance::System);
+        let c: Config = toml::from_str("[ui]\nappearance = \"dark\"").unwrap();
+        assert_eq!(c.ui.appearance, Appearance::Dark);
+        let c: Config = toml::from_str("[ui]\nappearance = \"light\"").unwrap();
+        assert_eq!(c.ui.appearance, Appearance::Light);
+        assert!(toml::from_str::<Config>("[ui]\nappearance = \"dim\"").is_err());
+    }
+
+    #[test]
+    fn keybindings_are_read_as_raw_values_whatever_they_hold() {
+        assert!(Config::fallback().keybindings.is_empty());
+        assert!(Config::parse("").unwrap().keybindings.is_empty());
+        let c = Config::parse(
+            "[keybindings]\ngo_to_file = \"super+t\"\nfocus_search = [\"super+1\", \"/\"]\npin = \"\"\nmystery = 3\n",
+        )
+        .unwrap();
+        assert!(c.warnings.is_empty(), "{:?}", c.warnings);
+        assert_eq!(c.keybindings.len(), 4);
+        assert_eq!(c.keybindings["go_to_file"].as_str(), Some("super+t"));
+        assert_eq!(
+            c.keybindings["focus_search"].as_array().map(Vec::len),
+            Some(2)
+        );
+        assert_eq!(c.keybindings["mystery"].as_integer(), Some(3));
+    }
+
+    #[test]
+    fn the_lsp_memory_budget_defaults_and_overrides() {
+        let c: Config = toml::from_str("").unwrap();
+        assert_eq!(c.lsp.max_memory_mb, 8192);
+        assert_eq!(Config::fallback().lsp.max_memory_mb, 8192);
+        let c: Config = toml::from_str("[lsp]\nmax_memory_mb = 4096").unwrap();
+        assert_eq!(c.lsp.max_memory_mb, 4096);
+    }
+
+    #[test]
+    fn display_defaults_and_overrides() {
+        let c = Config::parse("").unwrap();
+        assert_eq!(c.display, DisplayConfig::default());
+        assert_eq!((c.display.zoom, c.display.code_font_size), (1.0, 12.0));
+        let c = Config::parse("[display]\nzoom = 1.25\ncode_font_size = 14").unwrap();
+        assert_eq!((c.display.zoom, c.display.code_font_size), (1.25, 14.0));
+        assert!(c.warnings.is_empty(), "{:?}", c.warnings);
+    }
+
+    #[test]
+    fn display_settings_out_of_range_are_held_to_it_with_a_warning() {
+        let c = Config::parse("[display]\nzoom = 5.0\ncode_font_size = 13.4").unwrap();
+        assert_eq!((c.display.zoom, c.display.code_font_size), (2.0, 13.0));
+        assert_eq!(c.warnings.len(), 2, "{:?}", c.warnings);
+        assert!(
+            c.warnings[0].contains("zoom = 5 was read as 2"),
+            "{}",
+            c.warnings[0]
+        );
+        let c = Config::parse("[display]\ncode_font_size = 4").unwrap();
+        assert_eq!(c.display.code_font_size, 8.0);
+        assert_eq!(c.warnings.len(), 1, "{:?}", c.warnings);
+    }
+
+    #[test]
+    fn a_gemini_table_parses_and_picks_the_backend_by_model() {
+        let c: Config = toml::from_str(
+            r#"
+            [agent.gemini]
+            binary = "/opt/agy"
+            models = ["gemini-4-carbon"]
+            "#,
+        )
+        .unwrap();
+        assert_eq!(c.agent.gemini.binary, "/opt/agy");
+        assert_eq!(c.agent.backend_of("gemini-4-carbon"), GEMINI);
+        assert_eq!(c.agent.binary_for(GEMINI), "/opt/agy");
+        assert_eq!(c.agent.models_for(GEMINI), ["gemini-4-carbon".to_string()]);
+        assert_eq!(c.agent.backend_of("opus"), CLAUDE_CODE);
+        let mut agent = c.agent.clone();
+        agent.gemini.models.push("gemini-pro-orchestrator".into());
+        agent
+            .gemini
+            .efforts
+            .insert("gemini-4-carbon".into(), vec!["low".into(), "high".into()]);
+        agent
+            .gemini
+            .efforts
+            .insert("gemini-pro-orchestrator".into(), Vec::new());
+        assert!(agent.has_efforts("gemini-4-carbon"));
+        assert!(!agent.has_efforts("gemini-pro-orchestrator"));
+        assert!(agent.effort_supported("gemini-4-carbon", "high"));
+        assert!(!agent.effort_supported("gemini-4-carbon", "max"));
+        assert!(!agent.effort_supported("gemini-pro-orchestrator", "medium"));
+        assert_eq!(AgentConfig::default().gemini.binary, "agy");
+    }
+
+    #[test]
+    fn an_agent_table_without_codex_offers_no_codex_models() {
+        let c: Config = toml::from_str("[agent]\nmodel = \"opus\"").unwrap();
+        assert_eq!(c.agent.codex, CodexConfig::default());
+        assert_eq!(c.agent.codex.binary, "codex");
+        assert!(c.agent.codex_models().is_empty());
+        assert_eq!(c.agent.backend_of("opus"), CLAUDE_CODE);
+    }
+
+    #[test]
+    fn a_codex_table_parses_and_picks_the_backend_by_model() {
+        let c: Config = toml::from_str(
+            r#"
+            [agent]
+            effort = "ultra"
+
+            [agent.codex]
+            binary = "/opt/codex"
+            models = ["gpt-5.6-sol"]
+            "#,
+        )
+        .unwrap();
+        assert_eq!(c.agent.effort, "ultra");
+        assert_eq!(c.agent.codex.binary, "/opt/codex");
+        assert_eq!(c.agent.codex_models(), ["gpt-5.6-sol".to_string()]);
+        assert_eq!(c.agent.backend_of("gpt-5.6-sol"), CODEX);
+        assert_eq!(c.agent.backend_of("gpt-5.6-sol (Fast)"), CODEX);
+        assert_eq!(c.agent.backend_of("gpt-5.6-sol (Ultrafast)"), CODEX);
+        assert_eq!(c.agent.backend_of("sonnet"), CLAUDE_CODE);
+        assert_eq!(c.agent.backend_of("nobody-lists-this"), CLAUDE_CODE);
+        assert_eq!(c.agent.binary_for(CODEX), "/opt/codex");
+        assert_eq!(c.agent.binary_for(CLAUDE_CODE), "claude");
+        assert_eq!(c.agent.binary_for("something-else"), "claude");
+        assert_eq!(
+            with_requested_speed("claude-opus-5-5", "opus (Fast)"),
+            "claude-opus-5-5 (Fast)"
+        );
+        assert_eq!(
+            with_requested_speed("gpt-6.2-sol", "gpt-6.2-sol (Ultrafast)"),
+            "gpt-6.2-sol (Ultrafast)"
+        );
+        assert_eq!(
+            with_requested_speed("gpt-6.2-sol (Fast)", "gpt-6.2-sol (Fast)"),
+            "gpt-6.2-sol (Fast)"
+        );
+        assert_eq!(
+            with_requested_speed("claude-opus-5-5", "opus"),
+            "claude-opus-5-5"
+        );
+    }
+
+    #[test]
+    fn the_catalog_says_which_efforts_a_model_takes_and_silence_means_all() {
+        let mut c = AgentConfig::default();
+        c.codex.models = vec!["gpt-5.5".into()];
+        c.codex
+            .efforts
+            .insert("gpt-5.5".into(), vec!["low".into(), "high".into()]);
+        assert!(c.has_efforts("gpt-5.5"));
+        assert!(c.effort_supported("gpt-5.5", "high"));
+        assert!(!c.effort_supported("gpt-5.5", "ultra"));
+        assert!(c.effort_supported("gpt-5.5 (Fast)", "high"));
+        assert!(!c.effort_supported("gpt-5.5 (Fast)", "ultra"));
+        assert!(
+            c.has_efforts("gpt-6-astra") && c.effort_supported("gpt-6-astra", "ultra"),
+            "not in the catalog, so not doubted"
+        );
+        assert!(
+            c.has_efforts("sonnet") && c.effort_supported("sonnet", "ultra"),
+            "Claude Code has no catalog"
+        );
+        c.codex.models.push("gpt-no-effort".into());
+        c.codex.efforts.insert("gpt-no-effort".into(), Vec::new());
+        assert!(!c.has_efforts("gpt-no-effort"));
+        assert!(c.has_efforts("provider/model"));
+        let parsed: Config = toml::from_str("[agent.codex]\nmodels = [\"x\"]").unwrap();
+        assert!(
+            parsed.agent.codex.efforts.is_empty(),
+            "the file never fills it"
+        );
+    }
+
+    #[test]
+    fn a_model_listed_under_both_backends_stays_with_claude() {
+        let c: Config =
+            toml::from_str("[agent]\nmodels = [\"shared\"]\n[agent.codex]\nmodels = [\"shared\"]")
+                .unwrap();
+        assert_eq!(c.agent.backend_of("shared"), CLAUDE_CODE);
+    }
+
+    #[test]
+    fn a_declared_repository_is_known_by_its_identity_whatever_the_case() {
+        let c = Config::parse(
+            r#"
+            [[repo]]
+            github = "slatedb/slatedb"
+
+            [[repo]]
+            github = "slatedb/slatedb-go"
+            "#,
+        )
+        .unwrap();
+        assert!(c.warnings.is_empty(), "{:?}", c.warnings);
+        assert_eq!(c.declared(), vec!["slatedb/slatedb", "slatedb/slatedb-go"]);
+        assert!(c.is_declared("slatedb/slatedb-go"));
+        assert!(
+            c.is_declared("SlateDB/SlateDB"),
+            "the identity is an identity, not a spelling"
+        );
+        assert!(
+            !c.is_declared("slatedb"),
+            "the whole owner/repo, not a part of it"
+        );
+        assert!(!c.is_declared("criccomini/perch"));
+        assert!(
+            c.repo.iter().all(RepoConfig::is_resolved),
+            "github is the identity, nothing to wait for"
+        );
+    }
+
+    #[test]
+    fn a_repository_parses_with_and_without_a_root() {
+        let c = Config::parse(
+            r#"
+            [[repo]]
+            github = "criccomini/perch"
+            root = "~/Code/perch"
+            base = "trunk"
+
+            [[repo]]
+            github = "slatedb/slatedb"
+            "#,
+        )
+        .unwrap();
+        assert_eq!(c.repo.len(), 2);
+        assert!(c.warnings.is_empty(), "{:?}", c.warnings);
+        assert_eq!(c.repo[0].root_path(), Some(home_dir().join("Code/perch")));
+        assert_eq!(c.repo[0].base.as_deref(), Some("trunk"));
+        assert_eq!(c.root_for("Criccomini/Perch"), c.repo[0].root_path());
+        assert_eq!(c.repo[1].root, None);
+        assert_eq!(c.repo[1].base, None);
+        assert_eq!(c.root_for("slatedb/slatedb"), None);
+        assert_eq!(c.root_for("nobody/declared"), None);
+    }
+
+    #[test]
+    fn the_old_roots_list_reads_as_its_first_root() {
+        let c = Config::parse(
+            r#"
+            [[repo]]
+            roots = ["~/Code/notes"]
+
+            [[repo]]
+            github = "criccomini/perch"
+            roots = ["~/Code/perch", "/tmp/perch-2"]
+
+            [[repo]]
+            github = "slatedb/slatedb"
+            root = "~/Code/slatedb"
+            roots = ["/tmp/slatedb-2"]
+            "#,
+        )
+        .unwrap();
+        assert_eq!(c.repo[0].root.as_deref(), Some("~/Code/notes"));
+        assert_eq!(c.repo[1].root.as_deref(), Some("~/Code/perch"));
+        assert_eq!(c.repo[2].root.as_deref(), Some("~/Code/slatedb"));
+        assert_eq!(c.warnings.len(), 2, "{:?}", c.warnings);
+        assert!(
+            c.warnings[0].contains(
+                "roots = [\"~/Code/perch\", \"/tmp/perch-2\"] was read as root = \"~/Code/perch\""
+            ),
+            "{}",
+            c.warnings[0]
+        );
+        assert!(
+            c.warnings[1].contains("root = \"~/Code/slatedb\" also has roots = [\"/tmp/slatedb-2\"], which was not read"),
+            "{}",
+            c.warnings[1]
+        );
+    }
+
+    #[test]
+    fn the_name_defaults_to_the_repo_half_of_github() {
+        let c = Config::parse(
+            r#"
+            [[repo]]
+            github = "slatedb/slatedb"
+
+            [[repo]]
+            github = "criccomini/perch"
+            name = "Perch"
+            "#,
+        )
+        .unwrap();
+        assert!(c.warnings.is_empty(), "{:?}", c.warnings);
+        assert_eq!(c.repo[0].display_name(), "slatedb");
+        assert_eq!(
+            c.repo[1].display_name(),
+            "Perch",
+            "a name given is the name shown"
+        );
+        assert_eq!(
+            c.declared_repos(),
+            vec![
+                DeclaredRepo {
+                    identity: "slatedb/slatedb".into(),
+                    name: "slatedb".into()
+                },
+                DeclaredRepo {
+                    identity: "criccomini/perch".into(),
+                    name: "Perch".into()
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_root_only_entry_is_named_after_its_root() {
+        let c = Config::parse(
+            r#"
+            [[repo]]
+            root = "~/Code/notes"
+
+            [[repo]]
+            root = "/srv/scratch/"
+            name = "Scratch"
+            "#,
+        )
+        .unwrap();
+        assert!(c.warnings.is_empty(), "{:?}", c.warnings);
+        assert_eq!(c.repo[0].display_name(), "notes");
+        assert_eq!(c.repo[1].display_name(), "Scratch");
+        assert_eq!(c.repo[0].github, None);
+        assert_eq!(
+            c.repo[0].name, None,
+            "the default is computed, not written back"
+        );
+    }
+
+    #[test]
+    fn a_root_only_entry_is_declared_once_resolved() {
+        let mut c = Config::parse(
+            r#"
+            [[repo]]
+            github = "slatedb/slatedb"
+
+            [[repo]]
+            root = "~/Code/notes"
+
+            [[repo]]
+            root = "~/Code/perch"
+            "#,
+        )
+        .unwrap();
+        assert!(c.warnings.is_empty(), "{:?}", c.warnings);
+        assert_eq!(c.repo.len(), 3, "the entry is kept, waiting on the scan");
+        assert!(!c.repo[1].is_resolved());
+        assert_eq!(c.repo[1].identity(), None);
+        assert_eq!(
+            c.declared(),
+            vec!["slatedb/slatedb"],
+            "not declared until the scan says what it is"
+        );
+        assert!(!c.is_declared("local/notes"));
+        assert_eq!(c.root_for("local/notes"), None);
+
+        c.repo[1].resolve(None);
+        assert_eq!(c.repo[1].identity(), Some("local/notes"));
+        assert!(is_local(c.repo[1].identity().unwrap()));
+        c.repo[2].resolve(Some("criccomini/perch".into()));
+        assert_eq!(c.repo[2].identity(), Some("criccomini/perch"));
+        assert!(c.repo.iter().all(RepoConfig::is_resolved));
+        assert_eq!(
+            c.declared(),
+            vec!["slatedb/slatedb", "local/notes", "criccomini/perch"]
+        );
+        assert!(c.is_declared("Local/Notes"));
+        assert_eq!(
+            c.root_for("local/notes"),
+            Some(home_dir().join("Code/notes"))
+        );
+        assert_eq!(
+            c.root_for("criccomini/perch"),
+            Some(home_dir().join("Code/perch"))
+        );
+        assert_eq!(
+            c.declared_repos(),
+            vec![
+                DeclaredRepo {
+                    identity: "slatedb/slatedb".into(),
+                    name: "slatedb".into()
+                },
+                DeclaredRepo {
+                    identity: "local/notes".into(),
+                    name: "notes".into()
+                },
+                DeclaredRepo {
+                    identity: "criccomini/perch".into(),
+                    name: "perch".into()
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn drop_repeated_identities_drops_the_later_entry_with_a_warning_naming_both() {
+        let mut c = Config::parse(
+            r#"
+            [[repo]]
+            github = "slatedb/slatedb"
+
+            [[repo]]
+            root = "~/Code/slatedb-checkout"
+
+            [[repo]]
+            root = "~/Code/notes"
+            "#,
+        )
+        .unwrap();
+        assert!(c.warnings.is_empty(), "{:?}", c.warnings);
+        c.repo[1].resolve(Some("SlateDB/slatedb".into()));
+        c.repo[2].resolve(None);
+        c.drop_repeated_identities();
+        assert_eq!(c.declared(), vec!["slatedb/slatedb", "local/notes"]);
+        assert_eq!(
+            c.root_for("slatedb/slatedb"),
+            None,
+            "the first entry's root, which it has none of"
+        );
+        assert_eq!(c.warnings.len(), 1);
+        assert!(
+            c.warnings[0].contains("[[repo]] root = \"~/Code/slatedb-checkout\""),
+            "{}",
+            c.warnings[0]
+        );
+        assert!(
+            c.warnings[0].contains("[[repo]] github = \"slatedb/slatedb\""),
+            "{}",
+            c.warnings[0]
+        );
+        assert!(
+            c.warnings[0].ends_with("the later entry was skipped"),
+            "{}",
+            c.warnings[0]
+        );
+    }
+
+    #[test]
+    fn display_name_finds_the_entry_whatever_the_case_and_echoes_a_stranger() {
+        let mut c = Config::parse(
+            r#"
+            [[repo]]
+            github = "slatedb/slatedb"
+            name = "SlateDB"
+
+            [[repo]]
+            github = "criccomini/perch"
+
+            [[repo]]
+            root = "~/Code/notes"
+            "#,
+        )
+        .unwrap();
+        c.repo[2].resolve(None);
+        assert_eq!(c.display_name("slatedb/slatedb"), "SlateDB");
+        assert_eq!(c.display_name("SLATEDB/SLATEDB"), "SlateDB");
+        assert_eq!(c.display_name("criccomini/perch"), "perch");
+        assert_eq!(c.display_name("Local/Notes"), "notes");
+        assert_eq!(
+            c.display_name("nobody/declared"),
+            "nobody/declared",
+            "an undeclared identity is its own name"
+        );
+    }
+
+    #[test]
+    fn a_local_identity_is_one_whose_owner_is_local() {
+        assert!(is_local("local/notes"));
+        assert!(
+            is_local("Local/Notes"),
+            "the owner is compared like any other"
+        );
+        assert!(is_local("LOCAL/x/y"));
+        assert!(!is_local("slatedb/slatedb"));
+        assert!(!is_local("localhost/x"));
+        assert!(!is_local("local"), "no slash, no owner");
+        assert!(!is_local(""));
+        assert_eq!(LOCAL_OWNER, "local");
+    }
+
+    #[test]
+    fn a_clone_root_is_read_from_home_and_is_home_with_none() {
+        let home = Path::new("/home/dev");
+        let root = |text: &str| Config::parse(text).unwrap().clone_root_in(home);
+        assert_eq!(root(""), home);
+        assert_eq!(root("clone_root = \"\""), home);
+        assert_eq!(root("clone_root = \"~\""), home);
+        assert_eq!(root("clone_root = \"~/Code\""), home.join("Code"));
+        assert_eq!(root("clone_root = \" ~/Code \""), home.join("Code"));
+        assert_eq!(root("clone_root = \"Code\""), home.join("Code"));
+        assert_eq!(root("clone_root = \"/srv/src\""), Path::new("/srv/src"));
+    }
+
+    #[test]
+    fn worktrees_dir_expands_home_and_resolves_relative_paths_from_perch_home() {
+        let home = Path::new("/home/dev");
+        let data_root = Path::new("/var/lib/perch");
+        let worktrees_dir = |text: &str| {
+            Config::parse(text)
+                .unwrap()
+                .worktrees_dir_in(data_root, home)
+        };
+        assert_eq!(worktrees_dir(""), None);
+        assert_eq!(worktrees_dir("worktrees_dir = ' '"), None);
+        assert_eq!(
+            worktrees_dir("worktrees_dir = '~/.herdr/worktrees'"),
+            Some(home.join(".herdr/worktrees"))
+        );
+        assert_eq!(
+            worktrees_dir("worktrees_dir = 'checkouts'"),
+            Some(data_root.join("checkouts"))
+        );
+        assert_eq!(
+            worktrees_dir("worktrees_dir = '/srv/worktrees'"),
+            Some(PathBuf::from("/srv/worktrees"))
+        );
+    }
+
+    #[test]
+    fn github_hosts_is_github_com_and_the_enterprise_host_when_set() {
+        let c = Config::parse("").unwrap();
+        assert_eq!(c.github_host, None);
+        assert_eq!(c.github_hosts(), vec!["github.com"]);
+        let c = Config::parse("github_host = \"github.example.com\"").unwrap();
+        assert_eq!(c.github_hosts(), vec!["github.com", "github.example.com"]);
+        let c = Config::parse("github_host = \"\"").unwrap();
+        assert_eq!(
+            c.github_hosts(),
+            vec!["github.com"],
+            "an empty host names nothing"
+        );
+    }
+
+    #[test]
+    fn the_old_project_key_refuses_the_file_and_names_the_new_one() {
+        let c = Config::parse(
+            r#"
+            poll_interval_secs = 5
+
+            [[project]]
+            name = "slatedb"
+            repos = ["slatedb/slatedb"]
+            "#,
+        )
+        .unwrap();
+        assert_eq!(c.warnings.len(), 1);
+        assert!(
+            c.warnings[0].starts_with("config.toml: [[project]] is no longer read"),
+            "{}",
+            c.warnings[0]
+        );
+        assert!(
+            c.warnings[0].contains("[[repo]]"),
+            "the message names the new key"
+        );
+        assert!(
+            c.warnings[0].contains("github = \"owner/repo\""),
+            "and the key inside it: {}",
+            c.warnings[0]
+        );
+        assert!(c.repo.is_empty());
+        assert_eq!(
+            c.poll_interval_secs, 60,
+            "nothing else in the file was taken either"
+        );
+    }
+
+    #[test]
+    fn a_github_that_is_not_owner_and_repo_is_skipped_with_a_warning() {
+        let c = Config::parse(
+            r#"
+            [[repo]]
+            github = "slatedb"
+            root = "~/Code/slatedb"
+
+            [[repo]]
+            github = "slatedb/slatedb"
+
+            [[repo]]
+            github = "a/b/c"
+
+            [[repo]]
+            github = "/b"
+            "#,
+        )
+        .unwrap();
+        assert_eq!(
+            c.declared(),
+            vec!["slatedb/slatedb"],
+            "the rest of the file loads"
+        );
+        assert_eq!(c.warnings.len(), 3);
+        assert!(
+            c.warnings[0].contains("github = \"slatedb\" is not owner/repo"),
+            "{}",
+            c.warnings[0]
+        );
+        assert!(
+            c.warnings[1].contains("github = \"a/b/c\" is not owner/repo"),
+            "{}",
+            c.warnings[1]
+        );
+        assert!(
+            c.warnings[2].contains("github = \"/b\" is not owner/repo"),
+            "{}",
+            c.warnings[2]
+        );
+    }
+
+    #[test]
+    fn a_repeated_github_is_skipped_with_a_warning_naming_both() {
+        let c = Config::parse(
+            r#"
+            [[repo]]
+            github = "slatedb/slatedb"
+            root = "~/Code/slatedb"
+
+            [[repo]]
+            github = "slatedb/slatedb-go"
+
+            [[repo]]
+            github = "SlateDB/slatedb"
+            name = "fork"
+            root = "~/Code/slatedb-fork"
+
+            [[repo]]
+            github = "slatedb/slatedb-go"
+            "#,
+        )
+        .unwrap();
+        assert_eq!(
+            c.declared(),
+            vec!["slatedb/slatedb", "slatedb/slatedb-go"],
+            "the first spelling, once"
+        );
+        assert_eq!(
+            c.repo[0].root.as_deref(),
+            Some("~/Code/slatedb"),
+            "the later entry's root does not replace the first's"
+        );
+        assert_eq!(c.repo[1].root, None);
+        assert_eq!(
+            c.root_for("SLATEDB/SLATEDB"),
+            Some(home_dir().join("Code/slatedb"))
+        );
+        assert_eq!(c.warnings.len(), 2);
+        assert!(
+            c.warnings[0].contains("[[repo]] github = \"SlateDB/slatedb\" repeats [[repo]] github = \"slatedb/slatedb\""),
+            "{}",
+            c.warnings[0]
+        );
+        assert!(
+            c.warnings[1].contains("[[repo]] github = \"slatedb/slatedb-go\" repeats [[repo]] github = \"slatedb/slatedb-go\""),
+            "{}",
+            c.warnings[1]
+        );
+        assert!(
+            c.warnings
+                .iter()
+                .all(|w| w.ends_with("the later entry was skipped")),
+            "{:?}",
+            c.warnings
+        );
+    }
+
+    #[test]
+    fn a_repeated_name_is_skipped_with_a_warning_naming_both() {
+        let c = Config::parse(
+            r#"
+            [[repo]]
+            github = "slatedb/slatedb"
+
+            [[repo]]
+            github = "criccomini/slatedb"
+
+            [[repo]]
+            root = "~/Code/SlateDB"
+
+            [[repo]]
+            github = "criccomini/perch"
+            name = "slatedb"
+
+            [[repo]]
+            github = "criccomini/slatedb"
+            name = "my slatedb"
+            "#,
+        )
+        .unwrap();
+        assert_eq!(
+            c.declared(),
+            vec!["slatedb/slatedb", "criccomini/slatedb"],
+            "the first to claim a name keeps it; the last entry's github repeats nothing kept, and its name is its own"
+        );
+        assert_eq!(
+            c.repo.len(),
+            2,
+            "the root-only entry went too, not just the GitHub ones"
+        );
+        assert_eq!(c.display_name("criccomini/slatedb"), "my slatedb");
+        assert_eq!(c.warnings.len(), 3, "{:?}", c.warnings);
+        assert!(
+            c.warnings[0].contains("[[repo]] github = \"criccomini/slatedb\" and [[repo]] github = \"slatedb/slatedb\""),
+            "{}",
+            c.warnings[0]
+        );
+        assert!(
+            c.warnings[0].contains("would both show as \"slatedb\""),
+            "{}",
+            c.warnings[0]
+        );
+        assert!(
+            c.warnings[0].contains("give one of them a name"),
+            "{}",
+            c.warnings[0]
+        );
+        assert!(
+            c.warnings[0].ends_with("The later entry was skipped"),
+            "{}",
+            c.warnings[0]
+        );
+        assert!(
+            c.warnings[1].contains("[[repo]] root = \"~/Code/SlateDB\""),
+            "case does not tell them apart: {}",
+            c.warnings[1]
+        );
+        assert!(
+            c.warnings[2].contains("[[repo]] github = \"criccomini/perch\""),
+            "a written name counts too: {}",
+            c.warnings[2]
+        );
+    }
+
+    #[test]
+    fn the_local_owner_in_github_is_skipped_with_a_warning() {
+        let c = Config::parse(
+            r#"
+            [[repo]]
+            github = "local/notes"
+            root = "~/Code/notes"
+
+            [[repo]]
+            github = "Local/scratch"
+
+            [[repo]]
+            github = "slatedb/slatedb"
+            "#,
+        )
+        .unwrap();
+        assert_eq!(c.declared(), vec!["slatedb/slatedb"]);
+        assert_eq!(c.warnings.len(), 2);
+        assert!(
+            c.warnings[0].contains("[[repo]] github = \"local/notes\" has the owner local"),
+            "{}",
+            c.warnings[0]
+        );
+        assert!(
+            c.warnings[0].contains("reserved for repositories with no GitHub remote"),
+            "{}",
+            c.warnings[0]
+        );
+        assert!(
+            c.warnings[1].contains("[[repo]] github = \"Local/scratch\""),
+            "any case: {}",
+            c.warnings[1]
+        );
+        assert!(
+            c.warnings
+                .iter()
+                .all(|w| w.ends_with("the entry was skipped")),
+            "{:?}",
+            c.warnings
+        );
+    }
+
+    #[test]
+    fn an_entry_with_neither_github_nor_root_is_skipped_with_a_warning() {
+        let c = Config::parse(
+            r#"
+            [[repo]]
+            name = "notes"
+
+            [[repo]]
+            base = "main"
+
+            [[repo]]
+            github = "slatedb/slatedb"
+            "#,
+        )
+        .unwrap();
+        assert_eq!(c.declared(), vec!["slatedb/slatedb"]);
+        assert_eq!(c.repo.len(), 1);
+        assert_eq!(c.warnings.len(), 2);
+        assert!(
+            c.warnings[0]
+                .starts_with("config.toml: [[repo]] name = \"notes\" has neither github nor root"),
+            "{}",
+            c.warnings[0]
+        );
+        assert!(
+            c.warnings[1].starts_with("config.toml: [[repo]] has neither github nor root"),
+            "{}",
+            c.warnings[1]
+        );
+        assert!(
+            c.warnings
+                .iter()
+                .all(|w| w.ends_with("the entry was skipped")),
+            "{:?}",
+            c.warnings
+        );
+    }
+
+    #[test]
+    fn an_old_name_with_a_slash_is_read_as_github_with_a_notice() {
+        let c = Config::parse(
+            r#"
+            [[repo]]
+            name = "slatedb/slatedb"
+            root = "~/Code/slatedb"
+
+            [[repo]]
+            name = "criccomini/perch"
+            github = "criccomini/perch"
+
+            [[repo]]
+            name = "a/b/c"
+            "#,
+        )
+        .unwrap();
+        assert_eq!(
+            c.declared(),
+            vec!["slatedb/slatedb", "criccomini/perch"],
+            "declared still lists it"
+        );
+        assert_eq!(c.repo[0].github.as_deref(), Some("slatedb/slatedb"));
+        assert_eq!(
+            c.repo[0].name, None,
+            "the name defaults rather than showing the slug"
+        );
+        assert_eq!(c.repo[0].display_name(), "slatedb");
+        assert_eq!(
+            c.root_for("slatedb/slatedb"),
+            Some(home_dir().join("Code/slatedb"))
+        );
+        assert_eq!(
+            c.repo[1].name.as_deref(),
+            Some("criccomini/perch"),
+            "a name beside github is left as written"
+        );
+        assert_eq!(c.warnings.len(), 3, "{:?}", c.warnings);
+        assert!(
+            c.warnings[0].starts_with("config.toml: [[repo]] name = \"slatedb/slatedb\" was read as github = \"slatedb/slatedb\""),
+            "{}",
+            c.warnings[0]
+        );
+        assert!(
+            c.warnings[0].contains("the key is now github, and name is what the sidebar shows"),
+            "{}",
+            c.warnings[0]
+        );
+        assert!(
+            c.warnings[1].contains("name = \"a/b/c\" was read as github"),
+            "{}",
+            c.warnings[1]
+        );
+        assert!(
+            c.warnings[2].contains("github = \"a/b/c\" is not owner/repo"),
+            "and then judged as github: {}",
+            c.warnings[2]
+        );
+    }
+
+    #[test]
+    fn a_malformed_file_is_an_error_not_a_config() {
+        assert!(Config::parse("poll_interval_secs = = 3").is_err());
+    }
+
+    #[test]
+    fn the_file_cannot_set_what_discovery_fills_in() {
+        // These are fields serde reads so a window across the wire gets
+        // them, but only startup sets them.
+        let text = r#"
+[agent]
+binary_version = "9.9"
+
+[agent.codex]
+binary_version = "9.9"
+efforts = { gpt = ["low"] }
+
+[agent.gemini]
+efforts = { pro = ["high"] }
+
+[agent.opencode]
+binary_version = "9.9"
+
+[[repo]]
+root = "/srv/notes"
+identity = "someone/else"
+"#;
+        let config = Config::parse(text).unwrap();
+        assert_eq!(config.agent.binary_version, None);
+        assert_eq!(config.agent.codex.binary_version, None);
+        assert!(config.agent.codex.efforts.is_empty());
+        assert!(config.agent.gemini.efforts.is_empty());
+        assert_eq!(config.agent.opencode.binary_version, None);
+        assert_eq!(config.repo[0].identity(), None);
+
+        // What discovery filled in does survive a trip through serde.
+        let mut found = config.clone();
+        found
+            .agent
+            .codex
+            .efforts
+            .insert("gpt".into(), vec!["low".into()]);
+        found.repo[0].resolve(Some("me/notes".into()));
+        let back: Config = serde_json::from_value(serde_json::to_value(&found).unwrap()).unwrap();
+        assert_eq!(back.agent.codex.efforts, found.agent.codex.efforts);
+        assert_eq!(back.repo[0].identity(), Some("me/notes"));
+    }
+
+    #[test]
+    fn multi_forge_entries_and_nested_gitlab_paths_parse_alongside_github() {
+        let config = Config::parse(
+            r#"
+            [forge]
+            default_provider = "work-gitlab"
+
+            [forge.providers.work-gitlab]
+            kind = "gitlab"
+            host = "gitlab.internal.example"
+            git_protocol = "ssh"
+
+            [forge.providers.work-gitlab.auth]
+            token_env = ["GITLAB_TOKEN"]
+            token_command = ["glab", "config", "get", "token", "--host", "gitlab.internal.example"]
+
+            [forge.providers.work-gitlab.access]
+            header_name = "cf-access-token"
+            header_command = ["cloudflared", "access", "token", "-app", "https://gitlab.internal.example"]
+            ttl_secs = 300
+
+            [[repo]]
+            forge = "work-gitlab"
+            path = "org/storage/r2/blob-gateway-worker"
+
+            [[repo]]
+            github = "perch-code/perch"
+            "#,
+        )
+        .unwrap();
+
+        assert!(config.warnings.is_empty(), "{:?}", config.warnings);
+        let forges = config.resolved_forges();
+        assert_eq!(forges.len(), 2);
+        assert_eq!(forges[0].host, "github.com");
+        assert_eq!(forges[1].host, "gitlab.internal.example");
+        assert_eq!(forges[1].kind, ForgeKind::GitLab);
+        assert_eq!(
+            forges[1].access.as_ref().unwrap().header_name.as_deref(),
+            Some("cf-access-token")
+        );
+
+        assert_eq!(config.repo.len(), 2);
+        assert_eq!(config.repo[0].display_name(), "blob-gateway-worker");
+        assert_eq!(
+            config.repo[0].identity(),
+            Some("gitlab.internal.example/org/storage/r2/blob-gateway-worker")
+        );
+        assert_eq!(
+            config.repo[0].repo_key(&config),
+            Some(
+                RepoKey::new(
+                    "gitlab.internal.example",
+                    "org/storage/r2/blob-gateway-worker"
+                )
+                .unwrap()
+            )
+        );
+        assert_eq!(
+            config.repo[1].repo_key(&config),
+            Some(RepoKey::github("perch-code/perch").unwrap())
+        );
+    }
+
+    #[test]
+    fn unknown_forge_or_incomplete_forge_repo_entry_is_skipped_with_a_warning() {
+        let config = Config::parse(
+            r#"
+            [[repo]]
+            forge = "missing"
+            path = "org/sub/repo"
+
+            [[repo]]
+            forge = "github"
+            "#,
+        )
+        .unwrap();
+
+        assert!(config.repo.is_empty());
+        assert_eq!(config.warnings.len(), 2);
+    }
+
+    #[test]
+    fn agent_providers_and_gateway_env_passthrough_parse_cleanly() {
+        let config = Config::parse(
+            r#"
+            [agent]
+            default_provider = "claude-corp"
+            summary_provider = "corp-http"
+            env_passthrough = ["CF_AIG_TOKEN"]
+
+            [agent.env]
+            ANTHROPIC_BASE_URL = "https://gateway.internal.example/anthropic"
+
+            [agent.opencode]
+            respect_user_config = true
+            env_passthrough = ["LITELLM_API_KEY"]
+
+            [agent.providers.pi]
+            adapter = "acp"
+            binary = "pi"
+            args = ["--acp"]
+            env_passthrough = ["CF_AIG_TOKEN"]
+
+            [agent.providers.corp-http]
+            adapter = "http_openai"
+            base_url = "https://gateway.internal.example/v1"
+            model = "claude-sonnet-4-6"
+            token_env = ["CF_AIG_TOKEN"]
+            "#,
+        )
+        .unwrap();
+
+        assert!(config.warnings.is_empty(), "{:?}", config.warnings);
+        assert_eq!(
+            config.agent.default_provider.as_deref(),
+            Some("claude-corp")
+        );
+        assert_eq!(config.agent.summary_provider.as_deref(), Some("corp-http"));
+        assert_eq!(config.agent.env_passthrough, vec!["CF_AIG_TOKEN"]);
+        assert_eq!(
+            config
+                .agent
+                .env
+                .get("ANTHROPIC_BASE_URL")
+                .map(String::as_str),
+            Some("https://gateway.internal.example/anthropic")
+        );
+        assert!(config.agent.opencode.respect_user_config);
+        assert_eq!(config.agent.providers.len(), 2);
+        assert_eq!(config.agent.providers["pi"].adapter, "acp");
+        assert_eq!(config.agent.providers["corp-http"].adapter, "http_openai");
+    }
+}
