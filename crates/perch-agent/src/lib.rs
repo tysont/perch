@@ -45,7 +45,7 @@ pub use gemini::{
 pub use http_completion::{HttpCompletionConfig, HttpCompletionProvider, HttpDialect};
 pub use interactive::{ApprovalKind, ApprovalRequest, Decision};
 use interactive::{ClaudeHost, CodexServer, CodexThread, Conversation};
-pub use opencode::{opencode_catalog, MIN_OPENCODE_VERSION};
+pub use opencode::{opencode_catalog, opencode_catalog_with_env, MIN_OPENCODE_VERSION};
 pub use parse::{parse_line, summarize_tool_call};
 pub use provider::{
     AgentCapabilities, AgentProvider, ProviderDiscovery, ProviderError, ProviderFuture, ProviderId,
@@ -1196,7 +1196,65 @@ pub struct AgentEnvConfig {
     pub respect_user_config: bool,
 }
 
+impl AgentEnvConfig {
+    /// Resolve all `env_commands` asynchronously on the Tokio runtime with a
+    /// bounded timeout, returning a pre-resolved `AgentEnvConfig` with empty
+    /// `env_commands` so synchronous `Run::spawn_with_env` never blocks a
+    /// Tokio worker thread.
+    pub async fn resolve_async(&self) -> Self {
+        if self.env_commands.is_empty() {
+            return self.clone();
+        }
+        let merged =
+            resolve_env_with_commands_async(&self.env, &self.env_commands, ENV_COMMAND_TIMEOUT)
+                .await;
+        Self {
+            env_passthrough: self.env_passthrough.clone(),
+            env: merged,
+            env_commands: std::collections::BTreeMap::new(),
+            respect_user_config: self.respect_user_config,
+        }
+    }
+}
+
 const ENV_COMMAND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Resolve `env_commands` asynchronously using `tokio::process::Command` and
+/// `tokio::time::timeout` (matching `perch-forge/src/auth.rs`), skipping
+/// hard-scrubbed forge tokens.
+pub async fn resolve_env_with_commands_async(
+    env: &std::collections::BTreeMap<String, String>,
+    env_commands: &std::collections::BTreeMap<String, Vec<String>>,
+    timeout: std::time::Duration,
+) -> std::collections::BTreeMap<String, String> {
+    let mut merged = env.clone();
+    for (var, argv) in env_commands {
+        if is_hard_scrubbed_env(var) {
+            continue;
+        }
+        let Some((program, args)) = argv.split_first() else {
+            continue;
+        };
+        let mut cmd = Command::new(program);
+        cmd.args(args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .kill_on_drop(true);
+        let Ok(child) = cmd.spawn() else {
+            continue;
+        };
+        if let Ok(Ok(out)) = tokio::time::timeout(timeout, child.wait_with_output()).await {
+            if out.status.success() {
+                let value = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                if !value.is_empty() {
+                    merged.insert(var.clone(), value);
+                }
+            }
+        }
+    }
+    merged
+}
 
 /// Resolve `env_commands` non-interactively with a bounded timeout and merge
 /// them with static `env` entries, skipping hard-scrubbed forge tokens.

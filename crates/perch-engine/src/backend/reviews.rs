@@ -1296,7 +1296,9 @@ async fn execute_attempt(
     } else if matches!(backend, AgentBackend::Gemini | AgentBackend::OpenCode)
         && (spec.knowledge_dir.is_some() || !spec.external_knowledge_dirs.is_empty())
     {
-        let env_cfg = crate::providers::agent_env_config(&ctx.config().agent, spec.backend);
+        let env_cfg = crate::providers::agent_env_config(&ctx.config().agent, spec.backend)
+            .resolve_async()
+            .await;
         match perch_agent::Run::spawn_review_with_env(spec.clone(), &env_cfg, tx.clone()) {
             Err(perch_agent::Error::InvalidReview(_)) => {
                 let mut spec = spec;
@@ -1307,7 +1309,9 @@ async fn execute_attempt(
             spawned => spawned,
         }
     } else {
-        let env_cfg = crate::providers::agent_env_config(&ctx.config().agent, spec.backend);
+        let env_cfg = crate::providers::agent_env_config(&ctx.config().agent, spec.backend)
+            .resolve_async()
+            .await;
         perch_agent::Run::spawn_review_with_env(spec, &env_cfg, tx)
     };
     let handle = match spawned {
@@ -2231,7 +2235,9 @@ async fn run_verification(
         sandbox: ctx.config().agent.sandbox_for(backend.name()),
     };
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    let env_cfg = crate::providers::agent_env_config(&ctx.config().agent, spec.backend);
+    let env_cfg = crate::providers::agent_env_config(&ctx.config().agent, spec.backend)
+        .resolve_async()
+        .await;
     let spawned = match crate::ask::host_refusal(backend, spec.sandbox, false) {
         Some(why) => Err(perch_agent::Error::Refused(why)),
         None => perch_agent::Run::spawn_review_verification_with_env(spec, &env_cfg, tx),

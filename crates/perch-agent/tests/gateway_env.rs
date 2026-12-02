@@ -139,3 +139,35 @@ fn resolve_env_with_commands_kills_hanging_helper_at_timeout() {
     );
     assert!(!merged.contains_key("ANTHROPIC_CUSTOM_HEADERS"));
 }
+
+#[tokio::test]
+async fn resolve_env_with_commands_async_resolves_headers_and_kills_hanging_helper() {
+    let env = BTreeMap::new();
+    let mut env_commands = BTreeMap::new();
+    env_commands.insert(
+        "ANTHROPIC_CUSTOM_HEADERS".into(),
+        vec![
+            "sh".into(),
+            "-c".into(),
+            "printf 'cf-access-token: ok'".into(),
+        ],
+    );
+    env_commands.insert(
+        "SLOW_HEADER".into(),
+        vec!["sh".into(), "-c".into(), "sleep 30".into()],
+    );
+
+    let start = std::time::Instant::now();
+    let merged = perch_agent::resolve_env_with_commands_async(
+        &env,
+        &env_commands,
+        std::time::Duration::from_millis(120),
+    )
+    .await;
+    assert!(start.elapsed() < std::time::Duration::from_secs(2));
+    assert_eq!(
+        merged.get("ANTHROPIC_CUSTOM_HEADERS").map(String::as_str),
+        Some("cf-access-token: ok")
+    );
+    assert!(!merged.contains_key("SLOW_HEADER"));
+}

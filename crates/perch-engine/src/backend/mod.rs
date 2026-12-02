@@ -21117,12 +21117,12 @@ async fn conflicts_base(ctx: &Ctx, item_id: &str) -> Result<String, String> {
         };
         (fetched, format!("refs/perch/base/{}", pr.number))
     } else {
-        let hosts = ctx.config().github_hosts();
+        let hosts = ctx.config().configured_hosts();
         let hosts: Vec<&str> = hosts.iter().map(String::as_str).collect();
         let remotes = perch_git::remotes(ctx.preparer.git(), &checkout.path)
             .await
             .unwrap_or_default();
-        let remote = perch_git::github_remote(&remotes, &hosts)
+        let remote = perch_git::forge_remote(&remotes, &hosts)
             .map(|(remote, _)| remote)
             .unwrap_or_else(|| "origin".to_string());
         let fetched = ctx
@@ -21555,7 +21555,9 @@ async fn execute_question(
                         perch_agent::Backend::OpenCode | perch_agent::Backend::Gemini
                     ))
             {
-                let env_cfg = crate::providers::agent_env_config(&ctx.config().agent, spec.backend);
+                let env_cfg = crate::providers::agent_env_config(&ctx.config().agent, spec.backend)
+                    .resolve_async()
+                    .await;
                 match perch_agent::Run::spawn_with_env(spec.clone(), &env_cfg, tx.clone()) {
                     Err(perch_agent::Error::Refused(_)) => {
                         // A source may have changed since preflight.
@@ -21579,7 +21581,9 @@ async fn execute_question(
                     spawned => spawned,
                 }
             } else {
-                let env_cfg = crate::providers::agent_env_config(&ctx.config().agent, spec.backend);
+                let env_cfg = crate::providers::agent_env_config(&ctx.config().agent, spec.backend)
+                    .resolve_async()
+                    .await;
                 perch_agent::Run::spawn_with_env(spec, &env_cfg, tx)
             }
         }

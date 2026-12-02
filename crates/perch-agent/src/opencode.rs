@@ -414,9 +414,19 @@ fn vet_dir_instructions(
 
 /// OpenCode lists one provider-qualified model ID on each line.
 pub async fn opencode_catalog(binary: &Path) -> Result<Vec<String>, String> {
+    opencode_catalog_with_env(binary, &crate::AgentEnvConfig::default()).await
+}
+
+/// Like [`opencode_catalog`] honoring `[agent.opencode]` gateway environment
+/// settings and `respect_user_config`.
+pub async fn opencode_catalog_with_env(
+    binary: &Path,
+    env_cfg: &crate::AgentEnvConfig,
+) -> Result<Vec<String>, String> {
+    let resolved = env_cfg.resolve_async().await;
     let mut cmd = Command::new(binary);
-    crate::scrub_env(&mut cmd);
-    configure(&mut cmd, false, &[], &[])?;
+    crate::apply_agent_env(&mut cmd, &resolved.env_passthrough, &resolved.env);
+    configure_with_user_config(&mut cmd, false, &[], &[], resolved.respect_user_config)?;
     cmd.args(["models", "--standalone"])
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true);

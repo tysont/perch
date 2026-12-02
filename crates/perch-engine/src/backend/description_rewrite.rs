@@ -532,7 +532,9 @@ async fn run_rewrite(
         return Err("Superseded".into());
     }
     let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
-    let env_cfg = crate::providers::agent_env_config(&ctx.config().agent, spec.backend);
+    let env_cfg = crate::providers::agent_env_config(&ctx.config().agent, spec.backend)
+        .resolve_async()
+        .await;
     let run = perch_agent::Run::spawn_with_env(spec, &env_cfg, events)
         .map_err(|e| crate::ask::spawn_failure(&e, backend))?;
     let mut said = String::new();
