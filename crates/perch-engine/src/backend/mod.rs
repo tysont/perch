@@ -12992,6 +12992,24 @@ fn sync_agent_envs(config: &Config) {
         },
     );
     perch_agent::set_backend_env(
+        perch_agent::Backend::Codex,
+        perch_agent::AgentEnvConfig {
+            env_passthrough: config.agent.codex.env_passthrough.clone(),
+            env: config.agent.codex.env.clone(),
+            env_commands: config.agent.codex.env_commands.clone(),
+            respect_user_config: false,
+        },
+    );
+    perch_agent::set_backend_env(
+        perch_agent::Backend::Gemini,
+        perch_agent::AgentEnvConfig {
+            env_passthrough: config.agent.gemini.env_passthrough.clone(),
+            env: config.agent.gemini.env.clone(),
+            env_commands: config.agent.gemini.env_commands.clone(),
+            respect_user_config: false,
+        },
+    );
+    perch_agent::set_backend_env(
         perch_agent::Backend::OpenCode,
         perch_agent::AgentEnvConfig {
             env_passthrough: config.agent.opencode.env_passthrough.clone(),

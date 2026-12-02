@@ -1220,11 +1220,22 @@ fn current_backend_env(backend: Backend) -> AgentEnvConfig {
         .unwrap_or_default()
 }
 
-/// Resolve `env_commands` non-interactively (null stdin, bounded timeout) and
-/// merge them with static `env` entries, skipping hard-scrubbed forge tokens.
+const ENV_COMMAND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Resolve `env_commands` non-interactively with a bounded timeout and merge
+/// them with static `env` entries, skipping hard-scrubbed forge tokens.
 pub fn resolve_env_with_commands(
     env: &std::collections::BTreeMap<String, String>,
     env_commands: &std::collections::BTreeMap<String, Vec<String>>,
+) -> std::collections::BTreeMap<String, String> {
+    resolve_env_with_commands_timeout(env, env_commands, ENV_COMMAND_TIMEOUT)
+}
+
+/// Like [`resolve_env_with_commands`] with an explicit per-command timeout.
+pub fn resolve_env_with_commands_timeout(
+    env: &std::collections::BTreeMap<String, String>,
+    env_commands: &std::collections::BTreeMap<String, Vec<String>>,
+    timeout: std::time::Duration,
 ) -> std::collections::BTreeMap<String, String> {
     let mut merged = env.clone();
     for (var, argv) in env_commands {
@@ -1234,15 +1245,40 @@ pub fn resolve_env_with_commands(
         let Some((program, args)) = argv.split_first() else {
             continue;
         };
-        let out = std::process::Command::new(program)
+        let Ok(mut child) = std::process::Command::new(program)
             .args(args)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
-            .output();
-        if let Ok(out) = out {
-            if out.status.success() {
-                let value = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            .spawn()
+        else {
+            continue;
+        };
+        let mut stdout_pipe = child.stdout.take();
+        let reader = std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(ref mut out) = stdout_pipe {
+                let _ = std::io::Read::read_to_end(out, &mut buf);
+            }
+            buf
+        });
+        let deadline = Instant::now() + timeout;
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break Some(status),
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                _ => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break None;
+                }
+            }
+        };
+        if status.is_some_and(|s| s.success()) {
+            if let Ok(bytes) = reader.join() {
+                let value = String::from_utf8_lossy(&bytes).trim().to_string();
                 if !value.is_empty() {
                     merged.insert(var.clone(), value);
                 }

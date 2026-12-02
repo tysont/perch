@@ -372,6 +372,12 @@ pub struct CodexConfig {
     /// not listed here is assumed to take every level.
     #[serde(default)]
     pub efforts: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub env_passthrough: Vec<String>,
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    #[serde(default)]
+    pub env_commands: BTreeMap<String, Vec<String>>,
 }
 
 /// The third backend: Gemini, through the Antigravity CLI. Like Codex, its
@@ -408,6 +414,12 @@ pub struct GeminiConfig {
     /// discovery, never by the file.
     #[serde(default)]
     pub efforts: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub env_passthrough: Vec<String>,
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    #[serde(default)]
+    pub env_commands: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, Deserialize, PartialEq)]
@@ -522,6 +534,9 @@ impl Default for GeminiConfig {
             max_concurrent_runs: default_gemini_max_concurrent_runs(),
             sandbox: default_sandbox(),
             efforts: BTreeMap::new(),
+            env_passthrough: Vec::new(),
+            env: BTreeMap::new(),
+            env_commands: BTreeMap::new(),
         }
     }
 }
@@ -536,6 +551,9 @@ impl Default for CodexConfig {
             max_concurrent_runs: default_max_concurrent_runs(),
             sandbox: default_sandbox(),
             efforts: BTreeMap::new(),
+            env_passthrough: Vec::new(),
+            env: BTreeMap::new(),
+            env_commands: BTreeMap::new(),
         }
     }
 }
