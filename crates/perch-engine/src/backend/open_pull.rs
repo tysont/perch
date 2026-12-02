@@ -383,14 +383,12 @@ async fn update_from_pull_inner(ctx: &Ctx, item_id: &str, rebase: bool) -> Resul
         let url = RepoId::parse(&pr.repo_full_name)
             .ok_or_else(|| format!("{} is not a repository name", pr.repo_full_name))?
             .clone_url();
+        let ref_spec = ctx
+            .forge_for_repo(&pr.repo_full_name)
+            .map(|(forge, _)| forge.change_ref_spec(pr.number, &pr.head_sha))
+            .unwrap_or_else(|| perch_core::ChangeRefSpec::github(pr.number, &pr.head_sha));
         ctx.preparer
-            .fetch_pull(
-                &checkout.path,
-                &url,
-                pr.number,
-                &pr.base_ref,
-                Some(&pr.head_sha),
-            )
+            .fetch_change(&checkout.path, &url, pr.number, &ref_spec, &pr.base_ref)
             .await
     } else {
         let head_repo = pr

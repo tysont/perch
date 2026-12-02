@@ -16146,6 +16146,40 @@ async fn adopt_new_token(ctx: &Ctx) -> Option<Session> {
     Some(session)
 }
 
+/// Whether a notification thread ID belongs to a non-GitHub forge (GitHub
+/// thread IDs are strictly numeric; other forges namespace their IDs).
+fn is_non_github_thread_id(id: &str) -> bool {
+    !id.is_empty() && !id.chars().all(|c| c.is_ascii_digit())
+}
+
+/// Poll notifications from all configured non-GitHub forges.
+async fn poll_non_github_notifications(ctx: &Ctx) -> Vec<Thread> {
+    let mut non_github_threads = Vec::new();
+    for forge in ctx.forges().iter() {
+        if forge.kind() == perch_core::ForgeKind::GitHub {
+            continue;
+        }
+        let Some(notifs) = forge.notifications() else {
+            continue;
+        };
+        match notifs.poll_notifications(None).await {
+            Ok(perch_forge::Conditional::Changed { value, .. }) => {
+                tracing::info!(
+                    forge = %forge.id(),
+                    count = value.threads.len(),
+                    "forge notifications polled"
+                );
+                non_github_threads.extend(value.threads);
+            }
+            Ok(perch_forge::Conditional::Unchanged) => {}
+            Err(e) => {
+                tracing::warn!(forge = %forge.id(), error = %e, "forge notifications poll failed");
+            }
+        }
+    }
+    non_github_threads
+}
+
 /// One poll of the notifications API.
 async fn refresh(ctx: &Ctx, mode: NotificationPollMode) -> PollAfter {
     let config = ctx.config();
@@ -16162,6 +16196,28 @@ async fn refresh(ctx: &Ctx, mode: NotificationPollMode) -> PollAfter {
         session = adopt_new_token(ctx).await;
     }
     let Some(mut session) = session else {
+        // Non-GitHub-only setups (e.g. GitLab-only with no GitHub token) still
+        // poll their configured forges instead of returning early.
+        let has_non_github = ctx
+            .forges()
+            .iter()
+            .any(|f| f.kind() != perch_core::ForgeKind::GitHub);
+        if has_non_github {
+            ctx.send_status(Status::Refreshing);
+            let mut threads = poll_non_github_notifications(ctx).await;
+            threads.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+            let visible = ctx.replace_notifications(threads, None);
+            attend(ctx, &visible).await;
+            ctx.send_status(Status::Idle {
+                at: Timestamp::now(),
+                source: "forge".into(),
+            });
+            return PollAfter {
+                wait,
+                floor: Duration::from_secs(30),
+                completed: true,
+            };
+        }
         ctx.send_status(Status::NoToken {
             detail: NO_TOKEN.into(),
         });
@@ -16194,29 +16250,7 @@ async fn refresh(ctx: &Ctx, mode: NotificationPollMode) -> PollAfter {
             let wait = result
                 .poll_interval
                 .max(Duration::from_secs(config.poll_interval_secs.max(1)));
-            let mut non_github_threads: Vec<Thread> = Vec::new();
-            for forge in ctx.forges().iter() {
-                if forge.kind() == perch_core::ForgeKind::GitHub {
-                    continue;
-                }
-                let Some(notifs) = forge.notifications() else {
-                    continue;
-                };
-                match notifs.poll_notifications(None).await {
-                    Ok(perch_forge::Conditional::Changed { value, .. }) => {
-                        tracing::info!(
-                            forge = %forge.id(),
-                            count = value.threads.len(),
-                            "forge notifications polled"
-                        );
-                        non_github_threads.extend(value.threads);
-                    }
-                    Ok(perch_forge::Conditional::Unchanged) => {}
-                    Err(e) => {
-                        tracing::warn!(forge = %forge.id(), error = %e, "forge notifications poll failed");
-                    }
-                }
-            }
+            let non_github_threads = poll_non_github_notifications(ctx).await;
             if result.unchanged && non_github_threads.is_empty() {
                 tracing::info!("notifications unchanged");
             } else {
@@ -16225,7 +16259,7 @@ async fn refresh(ctx: &Ctx, mode: NotificationPollMode) -> PollAfter {
                         .flatten()
                         .unwrap_or_default()
                         .into_iter()
-                        .filter(|t| !t.id.starts_with("gl:todo:"))
+                        .filter(|t| !is_non_github_thread_id(&t.id))
                         .collect()
                 } else {
                     tracing::info!(count = result.threads.len(), "notifications polled");
@@ -19001,11 +19035,17 @@ async fn open_pull_request_at(
                 }
                 Err(e) => fail!("{e}"),
             }
+            let ref_spec = ctx
+                .forge_for_repo(&pull_request.repo_full_name)
+                .map(|(forge, _)| forge.change_ref_spec(number, &pull_request.head_sha))
+                .unwrap_or_else(|| {
+                    perch_core::ChangeRefSpec::github(number, &pull_request.head_sha)
+                });
             ctx.preparer
-                .prepare_after(
+                .prepare_change_after(
                     &repo,
                     number,
-                    &pull_request.head_sha,
+                    &ref_spec,
                     &pull_request.base_ref,
                     &branch,
                     prefetched,
@@ -21094,10 +21134,14 @@ async fn conflicts_base(ctx: &Ctx, item_id: &str) -> Result<String, String> {
                 .map(|upstream| upstream.clone_url())
                 .ok_or_else(|| format!("{} is not a repository name", pr.repo_full_name))?
         };
+        let ref_spec = ctx
+            .forge_for_repo(&pr.repo_full_name)
+            .map(|(forge, _)| forge.change_ref_spec(pr.number, &pr.head_sha))
+            .unwrap_or_else(|| perch_core::ChangeRefSpec::github(pr.number, &pr.head_sha));
         let fetched = match ctx.preparer.ensure_bare(&clone, |_| {}).await {
             Ok(bare) => ctx
                 .preparer
-                .fetch_pull(&bare, &from, pr.number, base, Some(&pr.head_sha))
+                .fetch_change(&bare, &from, pr.number, &ref_spec, base)
                 .await
                 .map_err(|e| e.to_string()),
             Err(e) => Err(e.to_string()),
