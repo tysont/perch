@@ -1,13 +1,12 @@
 //! Dynamic `ProviderRegistry` construction from `[agent.providers.*]` in
-//! `config.toml`, supporting generic ACP agents (`pi`, OpenCode, etc.) and
-//! single-shot HTTP gateway providers (`http_openai`, `http_anthropic`).
+//! `config.toml` for single-shot HTTP gateway providers (`http_openai`,
+//! `http_anthropic`), plus per-backend gateway environment extraction.
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use perch_agent::{
-    AcpProvider, AcpProviderConfig, AgentProvider, HttpCompletionConfig, HttpCompletionProvider,
-    HttpDialect, ProviderId, ProviderRegistry,
+    AgentProvider, HttpCompletionConfig, HttpCompletionProvider, HttpDialect, ProviderId,
+    ProviderRegistry,
 };
 use perch_core::AgentConfig;
 
@@ -52,22 +51,6 @@ pub fn build_agent_registry(config: &AgentConfig) -> ProviderRegistry {
     for (id, entry) in &config.providers {
         let provider_id = ProviderId::new(id.clone());
         match entry.adapter.to_ascii_lowercase().as_str() {
-            "acp" => {
-                let Some(binary) = entry.binary.as_deref().filter(|b| !b.is_empty()) else {
-                    continue;
-                };
-                let provider: Arc<dyn AgentProvider> =
-                    Arc::new(AcpProvider::new(AcpProviderConfig {
-                        id: provider_id,
-                        display_name: id.clone(),
-                        binary: PathBuf::from(binary),
-                        args: entry.args.clone(),
-                        models: entry.models.clone(),
-                        env_passthrough: entry.env_passthrough.clone(),
-                        env: entry.env.clone(),
-                    }));
-                registry.register(provider);
-            }
             "http_openai" | "http_anthropic" => {
                 let Some(base_url) = entry.base_url.as_deref().filter(|u| !u.is_empty()) else {
                     continue;
@@ -119,22 +102,21 @@ mod tests {
     use perch_core::Config;
 
     #[test]
-    fn builds_dynamic_registry_with_acp_and_http_gateway_providers() {
+    fn builds_dynamic_registry_with_http_gateway_providers() {
         let cfg = Config::parse(
             r#"
             [agent]
             summary_provider = "corp-http"
 
-            [agent.providers.pi]
-            adapter = "acp"
-            binary = "pi"
-            args = ["--acp"]
-            models = ["claude-opus-4-7"]
-            env_passthrough = ["CF_AIG_TOKEN"]
-
             [agent.providers.corp-http]
             adapter = "http_openai"
             base_url = "https://gateway.internal.example/v1"
+            model = "claude-sonnet-4-6"
+            token_env = ["CF_AIG_TOKEN"]
+
+            [agent.providers.corp-anth]
+            adapter = "http_anthropic"
+            base_url = "https://gateway.internal.example/anthropic"
             model = "claude-sonnet-4-6"
             token_env = ["CF_AIG_TOKEN"]
             "#,
@@ -143,8 +125,8 @@ mod tests {
 
         let registry = build_agent_registry(&cfg.agent);
         assert_eq!(registry.len(), 2);
-        assert!(registry.get_by_str("pi").is_some());
         assert!(registry.get_by_str("corp-http").is_some());
+        assert!(registry.get_by_str("corp-anth").is_some());
 
         let summary = summary_provider(&cfg.agent).unwrap();
         assert_eq!(summary.id().as_str(), "corp-http");

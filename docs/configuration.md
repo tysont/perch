@@ -44,7 +44,7 @@ change `token`, `worktrees_dir`, or an existing repository’s `github` and
 | `[agent] summary_provider` | none | Optional `[agent.providers.<id>]` HTTP provider for single-shot description rewrites |
 | `[agent] env_passthrough` | `[]` | Env var names kept through secret scrubbing for gateway auth (forge tokens remain unconditionally scrubbed; also supported on `codex`, `gemini`, `opencode`) |
 | `[agent.env]`, `[agent.env_commands]` | `{}` | Static env vars and bounded-timeout command outputs injected into agent runs (also supported on `codex`, `gemini`, `opencode`) |
-| `[agent.providers.<id>]` | none | Custom agent or single-shot HTTP gateway provider (`adapter`: `acp`, `http_openai`, `http_anthropic`) |
+| `[agent.providers.<id>]` | none | Custom single-shot HTTP gateway provider (`adapter`: `http_openai`, `http_anthropic`) |
 | `[agent] model` | `"opus"` | Model the composer's picker starts on |
 | `[agent] effort` | `"high"` | Claude Code's default effort: `low`, `medium`, `high`, `xhigh`, `max` or `ultra` |
 | `[agent] models` | `["fable", "opus", "sonnet", "haiku"]` | Claude models the picker offers |
@@ -259,7 +259,7 @@ ANTHROPIC_BASE_URL = "https://gateway.internal.example/anthropic"
 ANTHROPIC_CUSTOM_HEADERS = ["my-access-helper", "--format", "headers"]
 
 [agent.providers.corp-http]
-adapter = "http_openai"             # acp | http_openai | http_anthropic
+adapter = "http_openai"             # http_openai | http_anthropic
 base_url = "https://gateway.internal.example/v1"
 model = "claude-sonnet-4-6"
 token_env = ["MY_GATEWAY_TOKEN"]

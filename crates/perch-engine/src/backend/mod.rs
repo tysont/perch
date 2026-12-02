@@ -7579,6 +7579,24 @@ impl Ctx {
         crate::forges::forge_for_repo_identity(&registry, &config, repo_identity)
     }
 
+    /// Look up the owning `Forge` and `SubjectKey` for a cached item id
+    /// (covering GitHub, GitLab, and Bitbucket uniformly).
+    pub(crate) fn forge_for_item(
+        &self,
+        item_id: &str,
+    ) -> Option<(Arc<dyn perch_forge::Forge>, perch_core::SubjectKey)> {
+        let item = self.item(item_id)?;
+        let (repo, kind, number) = if let Some(pr) = item.pull_request() {
+            (&pr.repo_full_name, ItemKind::PullRequest, pr.number)
+        } else if let Some(issue) = item.issue() {
+            (&issue.repo_full_name, ItemKind::Issue, issue.number)
+        } else {
+            return None;
+        };
+        let (forge, key) = self.forge_for_repo(repo)?;
+        Some((forge, perch_core::SubjectKey::new(key, kind, number)))
+    }
+
     /// Look up a non-GitHub forge (`GitLab`, `BitbucketCloud`,
     /// `BitbucketDataCenter`) for `repo_identity`. Returns `None` for GitHub
     /// repositories so GitHub continues using its native ETag/GraphQL path.
@@ -11577,22 +11595,14 @@ async fn fetch_checks(ctx: &Ctx, item_id: &str, pr: &PullRequest, status_generat
     let view = ctx.view_for(item_id);
     let ctx = &view;
     let head = pr.head_sha.as_str();
-    let result: Result<PullRequestOverview, String> =
-        if let Some((forge, key)) = ctx.non_github_forge_for_repo(&pr.repo_full_name) {
-            let subject = perch_core::SubjectKey::new(key, ItemKind::PullRequest, pr.number);
-            forge
-                .fetch_change_overview(&subject)
-                .await
-                .map_err(|e| e.to_string())
-        } else {
-            let Some(github) = ctx.github() else {
-                return false;
-            };
-            github
-                .fetch_pull_request_overview(&pr.repo_full_name, pr.number)
-                .await
-                .map_err(|e| e.to_string())
-        };
+    let Some((forge, key)) = ctx.forge_for_repo(&pr.repo_full_name) else {
+        return false;
+    };
+    let subject = perch_core::SubjectKey::new(key, ItemKind::PullRequest, pr.number);
+    let result = forge
+        .fetch_change_overview(&subject)
+        .await
+        .map_err(|e| e.to_string());
     if !ctx.status_requests.is_current(item_id, status_generation) {
         return false;
     }
@@ -12938,37 +12948,26 @@ async fn set_reaction(ctx: &Ctx, item_id: &str, node_id: &str, kind: ReactionKin
         }
         ctx.notice(message);
     };
-    let reactions = if let Some((forge, subject)) = ctx.non_github_forge_for_item(item_id) {
-        let Some(react_forge) = forge.reactions() else {
-            refuse("Reactions are not supported by this forge".into());
+    let Some((forge, subject)) = ctx.forge_for_item(item_id) else {
+        refuse("The remote forge is unavailable while Perch is offline".into());
+        return;
+    };
+    let Some(react_forge) = forge.reactions() else {
+        refuse("Reactions are not supported by this forge".into());
+        return;
+    };
+    let target = perch_core::CommentRef {
+        subject,
+        discussion_id: None,
+        comment_id: perch_core::RemoteId::new(node_id),
+        kind: perch_core::CommentKind::Conversation,
+    };
+    let reactions = match react_forge.set_reaction(&target, kind, add).await {
+        Ok(reactions) => reactions,
+        Err(error) => {
+            let verb = if add { "leave" } else { "take back" };
+            refuse(format!("Could not {verb} the reaction: {error}"));
             return;
-        };
-        let target = perch_core::CommentRef {
-            subject,
-            discussion_id: None,
-            comment_id: perch_core::RemoteId::new(node_id),
-            kind: perch_core::CommentKind::Conversation,
-        };
-        match react_forge.set_reaction(&target, kind, add).await {
-            Ok(reactions) => reactions,
-            Err(error) => {
-                let verb = if add { "leave" } else { "take back" };
-                refuse(format!("Could not {verb} the reaction: {error}"));
-                return;
-            }
-        }
-    } else {
-        let Some(github) = ctx.github() else {
-            refuse("GitHub is unavailable while Perch is offline".into());
-            return;
-        };
-        match github.set_reaction(node_id, kind, add).await {
-            Ok(reactions) => reactions,
-            Err(error) => {
-                let verb = if add { "leave" } else { "take back" };
-                refuse(format!("GitHub could not {verb} the reaction: {error}"));
-                return;
-            }
         }
     };
     let _ = ctx.discussion_requests.fence_with(item_id, || {
@@ -13001,25 +13000,20 @@ fn comment_kind_from_place(place: CommentPlace) -> perch_core::CommentKind {
 }
 
 async fn delete_github_comment(ctx: &Ctx, item_id: &str, node_id: &str, place: CommentPlace) {
-    let deleted = if let Some((forge, subject)) = ctx.non_github_forge_for_item(item_id) {
-        let target = perch_core::CommentRef {
-            subject,
-            discussion_id: None,
-            comment_id: perch_core::RemoteId::new(node_id),
-            kind: comment_kind_from_place(place),
-        };
-        forge
-            .delete_comment(&target)
-            .await
-            .map_err(|error| format!("Could not delete the comment: {error}"))
-    } else {
-        match ctx.github() {
-            Some(github) => github
-                .delete_comment(node_id, place)
+    let deleted = match ctx.forge_for_item(item_id) {
+        Some((forge, subject)) => {
+            let target = perch_core::CommentRef {
+                subject,
+                discussion_id: None,
+                comment_id: perch_core::RemoteId::new(node_id),
+                kind: comment_kind_from_place(place),
+            };
+            forge
+                .delete_comment(&target)
                 .await
-                .map_err(|error| format!("GitHub could not delete the comment: {error}")),
-            None => Err("GitHub is unavailable while Perch is offline".to_string()),
+                .map_err(|error| format!("Could not delete the comment: {error}"))
         }
+        None => Err("The remote forge is unavailable while Perch is offline".to_string()),
     };
     match deleted {
         Ok(()) => {
@@ -13052,29 +13046,24 @@ async fn update_github_comment(
     place: CommentPlace,
     body: &str,
 ) {
-    let updated = if let Some((forge, subject)) = ctx.non_github_forge_for_item(item_id) {
-        let target = perch_core::CommentRef {
-            subject,
-            discussion_id: None,
-            comment_id: perch_core::RemoteId::new(node_id),
-            kind: comment_kind_from_place(place),
-        };
-        forge
-            .update_comment(&target, body)
-            .await
-            .map(|posted| perch_github::EditedComment {
-                body: posted.body,
-                updated_at: Some(Timestamp::now()),
-            })
-            .map_err(|error| format!("Could not edit the comment: {error}"))
-    } else {
-        match ctx.github() {
-            Some(github) => github
-                .update_comment(node_id, place, body)
+    let updated = match ctx.forge_for_item(item_id) {
+        Some((forge, subject)) => {
+            let target = perch_core::CommentRef {
+                subject,
+                discussion_id: None,
+                comment_id: perch_core::RemoteId::new(node_id),
+                kind: comment_kind_from_place(place),
+            };
+            forge
+                .update_comment(&target, body)
                 .await
-                .map_err(|error| format!("GitHub could not edit the comment: {error}")),
-            None => Err("GitHub is unavailable while Perch is offline".to_string()),
+                .map(|posted| perch_github::EditedComment {
+                    body: posted.body,
+                    updated_at: Some(Timestamp::now()),
+                })
+                .map_err(|error| format!("Could not edit the comment: {error}"))
         }
+        None => Err("The remote forge is unavailable while Perch is offline".to_string()),
     };
     let edited = updated.is_ok();
     match updated {
@@ -13376,28 +13365,18 @@ async fn resolve_thread(ctx: &Ctx, item_id: &str, thread_id: &str, resolve: bool
         }
         Ok(ResolvedIn::GitHub { node_id }) => node_id,
     };
-    let resolved = if let Some((forge, subject)) = ctx.non_github_forge_for_item(item_id) {
-        match forge
-            .set_discussion_resolved(&subject, &perch_core::RemoteId::new(&node_id), resolve)
-            .await
-        {
-            Ok(resolved) => resolved,
-            Err(error) => {
-                refuse(format!("Could not {verb} the thread: {error}"));
-                return;
-            }
-        }
-    } else {
-        let Some(github) = ctx.github() else {
-            refuse("GitHub is unavailable while Perch is offline".into());
+    let Some((forge, subject)) = ctx.forge_for_item(item_id) else {
+        refuse("The remote forge is unavailable while Perch is offline".into());
+        return;
+    };
+    let resolved = match forge
+        .set_discussion_resolved(&subject, &perch_core::RemoteId::new(&node_id), resolve)
+        .await
+    {
+        Ok(resolved) => resolved,
+        Err(error) => {
+            refuse(format!("Could not {verb} the thread: {error}"));
             return;
-        };
-        match github.set_review_thread_resolved(&node_id, resolve).await {
-            Ok(resolved) => resolved,
-            Err(error) => {
-                refuse(format!("GitHub could not {verb} the thread: {error}"));
-                return;
-            }
         }
     };
     let kept = ctx.discussion_requests.fence_with(item_id, || {
@@ -13955,31 +13934,17 @@ async fn change_draft(ctx: &Ctx, item_id: &str, draft: bool) -> bool {
     } else {
         "mark the pull request ready for review"
     };
-    let now_draft = if let Some((forge, key)) = ctx.non_github_forge_for_repo(repo_full_name) {
-        let subject = perch_core::SubjectKey::new(key, ItemKind::PullRequest, number);
-        match forge.set_change_draft(&subject, draft).await {
-            Ok(()) => draft,
-            Err(error) => {
-                tracing::info!(item = item_id, draft, %error, "draft state not changed");
-                ctx.notice(format!("Could not {doing}: {error}"));
-                return false;
-            }
-        }
-    } else {
-        let Some(github) = ctx.github() else {
-            ctx.notice("GitHub is unavailable while Perch is offline");
+    let Some((forge, key)) = ctx.forge_for_repo(repo_full_name) else {
+        ctx.notice("The remote forge is unavailable while Perch is offline");
+        return false;
+    };
+    let subject = perch_core::SubjectKey::new(key, ItemKind::PullRequest, number);
+    let now_draft = match forge.set_change_draft(&subject, draft).await {
+        Ok(()) => draft,
+        Err(error) => {
+            tracing::info!(item = item_id, draft, %error, "draft state not changed");
+            ctx.notice(format!("Could not {doing}: {error}"));
             return false;
-        };
-        match github
-            .set_pull_request_draft(repo_full_name, number, draft)
-            .await
-        {
-            Ok(now_draft) => now_draft,
-            Err(error) => {
-                tracing::info!(item = item_id, draft, %error, "draft state not changed");
-                ctx.notice(format!("GitHub could not {doing}: {error}"));
-                return false;
-            }
         }
     };
     if now_draft != draft {
@@ -19453,35 +19418,14 @@ async fn fetch_discussion(
     pr: &perch_github::PullRequest,
     discussion_generation: u64,
 ) -> bool {
-    let non_github = ctx.non_github_forge_for_repo(&pr.repo_full_name);
-    let github = if non_github.is_none() {
-        let Some(gh) = ctx.github() else {
-            return false;
-        };
-        Some(gh)
-    } else {
-        None
+    let Some((forge, key)) = ctx.forge_for_repo(&pr.repo_full_name) else {
+        return false;
     };
+    let subject = perch_core::SubjectKey::new(key, ItemKind::PullRequest, pr.number);
     let mut discussion_generation = discussion_generation;
     let mut once_more = true;
     loop {
-        let fetched: Result<perch_github::Discussion, String> =
-            if let Some((forge, key)) = &non_github {
-                let subject =
-                    perch_core::SubjectKey::new(key.clone(), ItemKind::PullRequest, pr.number);
-                forge
-                    .fetch_discussion(&subject)
-                    .await
-                    .map_err(|e| e.to_string())
-            } else {
-                github
-                    .as_ref()
-                    .unwrap()
-                    .fetch_discussion(&pr.repo_full_name, pr.number)
-                    .await
-                    .map_err(|e| e.to_string())
-            };
-        let discussion = match fetched {
+        let discussion = match forge.fetch_discussion(&subject).await {
             Ok(d) => d,
             Err(e) => {
                 tracing::warn!(repo = %pr.repo_full_name, number = pr.number, error = %e, "could not fetch the discussion");

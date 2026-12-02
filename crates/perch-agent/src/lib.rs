@@ -4,7 +4,6 @@
 //! Antigravity CLI, and OpenCode its ACP server. Each adapter translates
 //! the installed CLI's stdout into the same stream of run events.
 
-pub mod acp_provider;
 mod codex;
 mod discover;
 mod gemini;
@@ -31,7 +30,6 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio::sync::watch;
 use tokio::sync::Notify;
 
-pub use acp_provider::{AcpProvider, AcpProviderConfig};
 pub use codex::CodexParser;
 pub use discover::{
     claude_fast_models, codex_catalog, codex_default_model, find_binary, gemini_catalog,
