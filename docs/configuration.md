@@ -38,7 +38,13 @@ change `token`, `worktrees_dir`, or an existing repository’s `github` and
 | `token` | none | GitHub token to use if the process environment and `gh` provide none. Perch checks again if the token is missing or GitHub rejects it. |
 | `poll_interval_secs` | `60` | Shortest time between inbox polls; GitHub can ask for longer |
 | `github_host` | none | A GitHub Enterprise host whose remotes count as GitHub |
+| `[forge.providers.<id>]` | none | Additional source forge (`kind`: `github`, `gitlab`, `bitbucket_cloud`, `bitbucket_data_center`; `host`, `git_protocol`, `.auth`, `.access`, `.tls`) |
+| `[[repo]] forge`, `path` | none | Forge provider id and arbitrary-depth repository path (for example `org/group/sub/repo`) |
 | `[agent] binary` | `"claude"` | Claude Code executable, a name on `PATH` or a path |
+| `[agent] summary_provider` | none | Optional `[agent.providers.<id>]` HTTP provider for single-shot description rewrites |
+| `[agent] env_passthrough` | `[]` | Env var names kept through secret scrubbing for gateway auth (forge tokens remain unconditionally scrubbed; also supported on `codex`, `gemini`, `opencode`) |
+| `[agent.env]`, `[agent.env_commands]` | `{}` | Static env vars and bounded-timeout command outputs injected into agent runs (also supported on `codex`, `gemini`, `opencode`) |
+| `[agent.providers.<id>]` | none | Custom agent or single-shot HTTP gateway provider (`adapter`: `acp`, `http_openai`, `http_anthropic`) |
 | `[agent] model` | `"opus"` | Model the composer's picker starts on |
 | `[agent] effort` | `"high"` | Claude Code's default effort: `low`, `medium`, `high`, `xhigh`, `max` or `ultra` |
 | `[agent] models` | `["fable", "opus", "sonnet", "haiku"]` | Claude models the picker offers |
@@ -58,6 +64,7 @@ change `token`, `worktrees_dir`, or an existing repository’s `github` and
 | `[agent.opencode] effort` | `"high"` | OpenCode's default effort |
 | `[agent.opencode] models` | OpenCode's own list | Provider-qualified IDs from `opencode models` |
 | `[agent.opencode] max_concurrent_runs` | `4` | Maximum simultaneous OpenCode runs |
+| `[agent.opencode] respect_user_config` | `false` | Preserve the user's `OPENCODE_CONFIG` / `OPENCODE_CONFIG_DIR` instead of isolating OpenCode under `~/.perch/opencode` |
 | `[work] branch_prefix` | `""` | Put before branch names Perch fills in, such as `"chris/"` |
 | `[work] approvals` | `"auto"` | Who answers a Work run's requests outside its sandbox: `"auto"` (the CLI's auto-reviewer, then you) or `"ask"` (you) |
 | `[work] approval_timeout_mins` | `15` in the app, `480` under `perchd` | Minutes a request to you waits before it is denied |

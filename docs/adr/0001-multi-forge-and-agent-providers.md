@@ -17,13 +17,13 @@ Perch currently couples its domain types, configuration, SQLite cache, and GitHu
 ## Decision
 
 1. **Extract `perch-core`:** Move forge-neutral domain models, canonical identifiers (`ForgeId`, `ForgeKind`, `RepoKey`, `SubjectKey`, `RemoteId`, `CommentRef`), `Config`, `config_edit`, and the SQLite `Cache` out of `perch-github` with zero `octocrab`/`reqwest` dependencies.
-2. **Introduce `perch-forge`:** Define a capability-based `Forge` trait with optional sub-traits (`NotificationForge`, `IssueForge`, `CiForge`, `ReactionForge`, `HistoryForge`, `RemoteFileForge`, `StarForge`, `ReleaseForge`), a structured `BrowseQuery` AST, a `ForgeRegistry`, and a shared `ForgeHttpClient` supporting pluggable token commands, custom TLS/mTLS, and non-interactive reverse-proxy access headers.
-3. **Implement three forge crates:** `perch-forge-github` (GitHub and GitHub Enterprise), `perch-forge-gitlab` (GitLab.com and self-hosted GitLab), and `perch-forge-bitbucket` (Bitbucket Cloud and Data Center), all verified against a shared `perch-forge-conformance` wiremock suite.
-4. **Generalize `perch-git` and SQLite (schema v42):** Key repositories by `(host, arbitrary-depth path)`, parameterize change-request fetch refs via `ChangeRefSpec`, support SSH-first git transport and per-host HTTPS credentials, and migrate v41 SQLite databases in place.
-5. **Generalize `perch-agent`:** Replace closed four-backend enums and pools with a trait-based `AgentProvider` registry, reusable protocol adapters (including a generic config-driven ACP adapter and an optional single-shot HTTP completion adapter), and explicit `env_passthrough` / `env` / `respect_user_config` settings for corporate AI gateways.
+2. **Introduce `perch-forge`:** Define a capability-based `Forge` trait with optional sub-traits (`NotificationForge`, `IssueForge`, `CiForge`, `ReactionForge`, `HistoryForge`, `RemoteFileForge`, `StarForge`), a structured `BrowseQuery` AST, a `ForgeRegistry`, and a shared `ForgeHttpClient` supporting pluggable token commands, custom TLS/mTLS, and non-interactive reverse-proxy access headers.
+3. **Implement three forge crates:** `perch-forge-github` (GitHub and GitHub Enterprise), `perch-forge-gitlab` (GitLab.com and self-hosted GitLab), and `perch-forge-bitbucket` (Bitbucket Cloud and Data Center), all verified against a shared `perch-forge-conformance` contract suite.
+4. **Generalize `perch-git` and SQLite (schema v42):** Key repositories by `(host, arbitrary-depth path)`, parameterize change-request fetch refs via `Forge::change_ref_spec` / `ChangeRefSpec`, support SSH-first git transport and per-host HTTPS credentials, and migrate v41 SQLite databases in place.
+5. **Extend `perch-agent` for corporate gateways and pluggable providers:** Add per-backend `env`, `env_passthrough`, and bounded-timeout `env_commands` (while unconditionally scrubbing forge tokens), add `[agent.opencode] respect_user_config`, and introduce `AgentProvider` / `ProviderRegistry` with `HttpCompletionProvider` (wired for `[agent] summary_provider`) and `AcpProvider`.
 
 ## Consequences
 
-- `perch-app`, `perch-git`, and `perchd` no longer depend on any concrete forge crate.
+- `perch-git` (normal deps), `perchd` (direct deps), and all `perch-app` UI/review modules depend on `perch-core` and `perch-forge` rather than `perch-github` (only `perch-app`'s `ask_cli.rs` and `dump.rs` CLI helpers still import `perch-github` directly until full `perch-github` absorption).
 - A single Perch instance can work across multiple hosts and forges simultaneously while preserving full backward compatibility for existing `config.toml` files and v41 SQLite caches.
-- Adding a new ACP-compatible agent or routing an existing CLI through an internal gateway requires only `config.toml` changes.
+- Existing coding-agent CLIs can route through corporate AI gateways via `config.toml` without modifying Perch code.
