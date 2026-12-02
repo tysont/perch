@@ -84,65 +84,13 @@ async fn apply_agent_env_injects_non_secret_gateway_url_and_blocks_forge_tokens(
     );
 }
 
-#[test]
-fn resolve_env_with_commands_populates_dynamic_gateway_headers_and_blocks_forge_tokens() {
+#[tokio::test]
+async fn resolve_env_with_commands_async_resolves_headers_and_kills_hanging_helper() {
     let mut env = BTreeMap::new();
     env.insert(
         "ANTHROPIC_BASE_URL".into(),
         "https://gateway.internal.example/anthropic".into(),
     );
-
-    let mut env_commands = BTreeMap::new();
-    env_commands.insert(
-        "ANTHROPIC_CUSTOM_HEADERS".into(),
-        vec![
-            "sh".into(),
-            "-c".into(),
-            "printf 'cf-access-token: fresh-jwt\\nX-Requested-With: XMLHttpRequest'".into(),
-        ],
-    );
-    env_commands.insert(
-        "GITLAB_TOKEN".into(),
-        vec!["sh".into(), "-c".into(), "printf 'blocked'".into()],
-    );
-
-    let merged = perch_agent::resolve_env_with_commands(&env, &env_commands);
-    assert_eq!(
-        merged.get("ANTHROPIC_BASE_URL").map(String::as_str),
-        Some("https://gateway.internal.example/anthropic")
-    );
-    assert_eq!(
-        merged.get("ANTHROPIC_CUSTOM_HEADERS").map(String::as_str),
-        Some("cf-access-token: fresh-jwt\nX-Requested-With: XMLHttpRequest")
-    );
-    assert!(!merged.contains_key("GITLAB_TOKEN"));
-}
-
-#[test]
-fn resolve_env_with_commands_kills_hanging_helper_at_timeout() {
-    let env = BTreeMap::new();
-    let mut env_commands = BTreeMap::new();
-    env_commands.insert(
-        "ANTHROPIC_CUSTOM_HEADERS".into(),
-        vec!["sh".into(), "-c".into(), "sleep 30".into()],
-    );
-
-    let start = std::time::Instant::now();
-    let merged = perch_agent::resolve_env_with_commands_timeout(
-        &env,
-        &env_commands,
-        std::time::Duration::from_millis(120),
-    );
-    assert!(
-        start.elapsed() < std::time::Duration::from_secs(2),
-        "hanging env command should be killed promptly"
-    );
-    assert!(!merged.contains_key("ANTHROPIC_CUSTOM_HEADERS"));
-}
-
-#[tokio::test]
-async fn resolve_env_with_commands_async_resolves_headers_and_kills_hanging_helper() {
-    let env = BTreeMap::new();
     let mut env_commands = BTreeMap::new();
     env_commands.insert(
         "ANTHROPIC_CUSTOM_HEADERS".into(),
@@ -151,6 +99,10 @@ async fn resolve_env_with_commands_async_resolves_headers_and_kills_hanging_help
             "-c".into(),
             "printf 'cf-access-token: ok'".into(),
         ],
+    );
+    env_commands.insert(
+        "GITLAB_TOKEN".into(),
+        vec!["sh".into(), "-c".into(), "printf 'blocked'".into()],
     );
     env_commands.insert(
         "SLOW_HEADER".into(),
@@ -166,8 +118,13 @@ async fn resolve_env_with_commands_async_resolves_headers_and_kills_hanging_help
     .await;
     assert!(start.elapsed() < std::time::Duration::from_secs(2));
     assert_eq!(
+        merged.get("ANTHROPIC_BASE_URL").map(String::as_str),
+        Some("https://gateway.internal.example/anthropic")
+    );
+    assert_eq!(
         merged.get("ANTHROPIC_CUSTOM_HEADERS").map(String::as_str),
         Some("cf-access-token: ok")
     );
+    assert!(!merged.contains_key("GITLAB_TOKEN"));
     assert!(!merged.contains_key("SLOW_HEADER"));
 }

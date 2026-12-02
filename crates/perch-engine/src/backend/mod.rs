@@ -11535,13 +11535,13 @@ async fn base_revs_for(ctx: &Ctx, item: &Item) -> Vec<String> {
 /// the scan reads it, since the row carries the base's name and not the
 /// remote's.
 async fn root_base_revs(ctx: &Ctx, path: &Path, base: &str) -> Vec<String> {
-    let hosts = ctx.config().github_hosts();
+    let hosts = ctx.config().configured_hosts();
     let hosts: Vec<&str> = hosts.iter().map(String::as_str).collect();
     let remotes = perch_git::remotes(ctx.preparer.git(), path)
         .await
         .unwrap_or_default();
     let mut revs = Vec::new();
-    if let Some((remote, _)) = perch_git::github_remote(&remotes, &hosts) {
+    if let Some((remote, _)) = perch_git::forge_remote(&remotes, &hosts) {
         revs.push(format!("{remote}/{base}"));
     }
     let origin = format!("origin/{base}");

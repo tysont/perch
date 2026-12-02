@@ -386,13 +386,21 @@ impl Live {
         let top = std::fs::canonicalize(&top).unwrap_or(top);
         let remotes =
             perch_git::scan::parse_remotes(&git(&top, &["remote", "-v"]).unwrap_or_default());
-        let github = perch_git::scan::github_remote(&remotes, hosts).map(|(_, slug)| slug);
+        let key_identity = |key: perch_core::RepoKey| {
+            if key.host() == perch_core::GITHUB_COM {
+                key.path().to_string()
+            } else {
+                key.canonical()
+            }
+        };
+        let github =
+            perch_git::scan::forge_remote(&remotes, hosts).map(|(_, key)| key_identity(key));
         let slug_of = |remote: &str| -> Option<String> {
             let url = remotes
                 .iter()
                 .find(|(name, _)| name == remote)
                 .map_or(remote, |(_, url)| url.as_str());
-            perch_git::scan::repo_from_remote(url, hosts)
+            perch_git::scan::repo_key_from_remote(url, hosts).map(key_identity)
         };
         // The full ref, not `--short`'s, which says `heads/<b>` when a tag
         // has the branch's name; the root scan keeps it the same way.

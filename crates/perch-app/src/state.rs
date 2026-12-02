@@ -753,34 +753,6 @@ impl AppState {
         "GitHub"
     }
 
-    /// Human-readable forge name derived from a browser URL.
-    #[allow(dead_code)]
-    pub fn forge_name_for_url(&self, url: &str) -> &'static str {
-        let lower = url.to_ascii_lowercase();
-        let rest = lower
-            .strip_prefix("https://")
-            .or_else(|| lower.strip_prefix("http://"))
-            .unwrap_or(&lower);
-        let host = rest.split('/').next().unwrap_or("");
-        for forge in self.forges.get_untracked() {
-            if forge.host.eq_ignore_ascii_case(host) {
-                return match forge.kind {
-                    perch_core::ForgeKind::GitLab => "GitLab",
-                    perch_core::ForgeKind::BitbucketCloud
-                    | perch_core::ForgeKind::BitbucketDataCenter => "Bitbucket",
-                    perch_core::ForgeKind::GitHub | perch_core::ForgeKind::Local => "GitHub",
-                };
-            }
-        }
-        if host.contains("gitlab") {
-            "GitLab"
-        } else if host.contains("bitbucket") {
-            "Bitbucket"
-        } else {
-            "GitHub"
-        }
-    }
-
     /// Advertised `ForgeCapabilities` for the forge owning `repo_identity`.
     pub fn forge_capabilities_for(&self, repo_identity: &str) -> perch_forge::ForgeCapabilities {
         let forges = self.forges.get_untracked();
@@ -794,22 +766,6 @@ impl AppState {
             .find(|f| f.host.eq_ignore_ascii_case("github.com"))
             .map(|f| f.capabilities)
             .unwrap_or_else(perch_forge::ForgeCapabilities::all)
-    }
-
-    /// Configured forges whose corporate reverse-proxy access session expired
-    /// and needs interactive refresh (`(host, remediation)`).
-    #[allow(dead_code)]
-    pub fn expired_forge_access(&self) -> Vec<(String, String)> {
-        self.forges
-            .get_untracked()
-            .into_iter()
-            .filter_map(|f| match f.auth_status {
-                perch_forge::ForgeAuthStatus::AccessExpired { remediation } => {
-                    Some((f.host, remediation))
-                }
-                _ => None,
-            })
-            .collect()
     }
 
     /// Ask for a page of an item's runs for the Agents dropdown: the first, or
