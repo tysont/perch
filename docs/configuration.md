@@ -244,8 +244,8 @@ root = "~/Workspace/service"
 
 Symmetric with `[forge.providers.<id>]`, you can pass gateway environment
 variables and dynamic header commands to built-in CLIs, or declare custom
-`[agent.providers.<id>]` entries (for ACP-compatible agents or single-shot
-OpenAI/Anthropic-compatible HTTP gateways used by `summary_provider`).
+`[agent.providers.<id>]` entries (for single-shot OpenAI/Anthropic-compatible
+HTTP gateways used by `summary_provider`).
 
 ```toml
 [agent]

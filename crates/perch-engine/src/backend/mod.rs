@@ -12983,11 +12983,6 @@ async fn set_reaction(ctx: &Ctx, item_id: &str, node_id: &str, kind: ReactionKin
     }
 }
 
-/// Delete a comment on GitHub. One GitHub deleted goes from the kept
-/// discussion too. Either way the open item is read again: GitHub's
-/// timeline then has the deletion, and a comment it refused to delete
-/// comes back where the view took it out. Offline, nothing can be read,
-/// and what was kept is shown again.
 fn comment_kind_from_place(place: CommentPlace) -> perch_core::CommentKind {
     match place {
         CommentPlace::Conversation => perch_core::CommentKind::Conversation,
@@ -12999,6 +12994,10 @@ fn comment_kind_from_place(place: CommentPlace) -> perch_core::CommentKind {
     }
 }
 
+/// Delete a comment on the remote forge. One deleted goes from the kept
+/// discussion too. Either way the open item is read again: the timeline then
+/// has the deletion, and a comment refused to delete comes back where the view
+/// took it out. Offline, nothing can be read, and what was kept is shown again.
 async fn delete_github_comment(ctx: &Ctx, item_id: &str, node_id: &str, place: CommentPlace) {
     let deleted = match ctx.forge_for_item(item_id) {
         Some((forge, subject)) => {
