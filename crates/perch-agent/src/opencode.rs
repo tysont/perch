@@ -163,15 +163,6 @@ fn config_value(work: bool, external_reads: &[PathBuf], read_only: &[PathBuf]) -
     })
 }
 
-pub(crate) fn configure(
-    command: &mut Command,
-    work: bool,
-    external_reads: &[PathBuf],
-    read_only: &[PathBuf],
-) -> Result<(), String> {
-    configure_with_user_config(command, work, external_reads, read_only, false)
-}
-
 pub(crate) fn configure_with_user_config(
     command: &mut Command,
     work: bool,

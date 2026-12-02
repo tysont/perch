@@ -782,7 +782,6 @@ impl AppState {
     }
 
     /// Advertised `ForgeCapabilities` for the forge owning `repo_identity`.
-    #[allow(dead_code)]
     pub fn forge_capabilities_for(&self, repo_identity: &str) -> perch_forge::ForgeCapabilities {
         let forges = self.forges.get_untracked();
         if let Some((host, _)) = repo_identity.split_once('/') {

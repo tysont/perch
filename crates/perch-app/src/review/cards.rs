@@ -815,6 +815,21 @@ pub(crate) fn reactions_under(
     backend: Rc<Backend>,
     react: &Option<String>,
 ) -> floem::AnyView {
+    let supports_reactions = state
+        .pull_request
+        .with_untracked(|pr| pr.as_ref().map(|p| p.repo_full_name.clone()))
+        .or_else(|| {
+            state
+                .issue
+                .with_untracked(|i| i.as_ref().map(|issue| issue.repo_full_name.clone()))
+        })
+        .is_none_or(|repo| {
+            app.forge_capabilities_for(&repo)
+                .contains(perch_forge::ForgeCapabilities::REACTIONS)
+        });
+    if !supports_reactions {
+        return Empty::new().into_any();
+    }
     match react {
         Some(node_id) => reactions_row(app, state, backend, node_id.clone()).into_any(),
         None => Empty::new().into_any(),
