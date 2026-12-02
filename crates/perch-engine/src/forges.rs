@@ -103,6 +103,35 @@ pub fn build_registry(
     (registry, summaries)
 }
 
+/// Probe every registered forge's `viewer()` endpoint to produce live
+/// `ForgeSummary` statuses (`Connected { viewer }`, `Unauthorized`,
+/// `AccessExpired`, or `Error`).
+pub async fn probe_forge_summaries(registry: &ForgeRegistry) -> Vec<ForgeSummary> {
+    let mut summaries = Vec::new();
+    for forge in registry.iter() {
+        let auth_status = match forge.viewer().await {
+            Ok(viewer) => ForgeAuthStatus::Connected {
+                viewer: (!viewer.login.is_empty()).then_some(viewer.login),
+            },
+            Err(perch_forge::ForgeError::Unauthorized { .. }) => ForgeAuthStatus::Unauthorized,
+            Err(perch_forge::ForgeError::AccessExpired { remediation, .. }) => {
+                ForgeAuthStatus::AccessExpired { remediation }
+            }
+            Err(err) => ForgeAuthStatus::Error {
+                message: err.to_string(),
+            },
+        };
+        summaries.push(ForgeSummary {
+            id: forge.id().clone(),
+            kind: forge.kind(),
+            host: forge.host().to_string(),
+            capabilities: forge.capabilities(),
+            auth_status,
+        });
+    }
+    summaries
+}
+
 /// Resolve either a legacy GitHub `"owner/repo"` identity or a canonical
 /// `"<host>/<path>"` identity into a `RepoKey`.
 pub fn resolve_repo_key(config: &Config, repo_identity: &str) -> Option<RepoKey> {

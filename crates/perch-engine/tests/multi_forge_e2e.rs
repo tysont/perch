@@ -144,6 +144,16 @@ async fn simultaneous_github_gitlab_and_bitbucket_work_without_collisions() {
     assert_eq!(gl_forge.viewer().await.unwrap().login, "gl-user");
     assert_eq!(bb_forge.viewer().await.unwrap().login, "bb-user");
 
+    let probed = perch_engine::forges::probe_forge_summaries(&registry).await;
+    assert_eq!(probed.len(), 3);
+    assert!(probed.iter().any(|s| {
+        s.host == "gitlab.internal.example"
+            && s.auth_status
+                == perch_forge::ForgeAuthStatus::Connected {
+                    viewer: Some("gl-user".into()),
+                }
+    }));
+
     // 2. Fetch live change requests from GitLab (nested subgroup) and Bitbucket Cloud.
     let gl_mr = gl_forge
         .fetch_change_request(&SubjectKey::new(gl_key.clone(), ItemKind::PullRequest, 42))

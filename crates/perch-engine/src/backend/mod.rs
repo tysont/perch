@@ -7607,15 +7607,25 @@ impl Ctx {
         Some((forge, perch_core::SubjectKey::new(key, kind, number)))
     }
 
-    /// Rebuild the multi-forge registry from the current `Config` and `Session`.
+    /// Rebuild the multi-forge registry from the current `Config` and `Session`,
+    /// and kick off a non-blocking live auth probe so Settings and toasts
+    /// reflect real viewer logins, `Unauthorized`, and `AccessExpired` states.
     pub(crate) fn refresh_forges(&self) -> Vec<perch_forge::ForgeSummary> {
         let config = self.config();
         let github = self.github();
         let (registry, summaries) = crate::forges::build_registry(&config, github);
+        let registry = Arc::new(registry);
         *self
             .forges
             .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Arc::new(registry);
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Arc::clone(&registry);
+        let events = self.events.clone();
+        tokio::spawn(async move {
+            let probed = crate::forges::probe_forge_summaries(&registry).await;
+            if !probed.is_empty() {
+                let _ = events.send(Event::Forges(probed));
+            }
+        });
         summaries
     }
 
