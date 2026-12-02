@@ -11,6 +11,40 @@ use perch_agent::{
 };
 use perch_core::AgentConfig;
 
+/// Extract per-backend gateway environment settings from `AgentConfig` without
+/// relying on process-global mutable state.
+pub fn agent_env_config(
+    agent: &AgentConfig,
+    backend: perch_agent::Backend,
+) -> perch_agent::AgentEnvConfig {
+    match backend {
+        perch_agent::Backend::ClaudeCode => perch_agent::AgentEnvConfig {
+            env_passthrough: agent.env_passthrough.clone(),
+            env: agent.env.clone(),
+            env_commands: agent.env_commands.clone(),
+            respect_user_config: false,
+        },
+        perch_agent::Backend::Codex => perch_agent::AgentEnvConfig {
+            env_passthrough: agent.codex.env_passthrough.clone(),
+            env: agent.codex.env.clone(),
+            env_commands: agent.codex.env_commands.clone(),
+            respect_user_config: false,
+        },
+        perch_agent::Backend::Gemini => perch_agent::AgentEnvConfig {
+            env_passthrough: agent.gemini.env_passthrough.clone(),
+            env: agent.gemini.env.clone(),
+            env_commands: agent.gemini.env_commands.clone(),
+            respect_user_config: false,
+        },
+        perch_agent::Backend::OpenCode => perch_agent::AgentEnvConfig {
+            env_passthrough: agent.opencode.env_passthrough.clone(),
+            env: agent.opencode.env.clone(),
+            env_commands: agent.opencode.env_commands.clone(),
+            respect_user_config: agent.opencode.respect_user_config,
+        },
+    }
+}
+
 /// Build a `ProviderRegistry` from `[agent.providers.*]` entries in `config`.
 pub fn build_agent_registry(config: &AgentConfig) -> ProviderRegistry {
     let mut registry = ProviderRegistry::new();

@@ -1196,30 +1196,6 @@ pub struct AgentEnvConfig {
     pub respect_user_config: bool,
 }
 
-static BACKEND_ENVS: std::sync::OnceLock<
-    std::sync::RwLock<std::collections::HashMap<Backend, AgentEnvConfig>>,
-> = std::sync::OnceLock::new();
-
-fn backend_envs() -> &'static std::sync::RwLock<std::collections::HashMap<Backend, AgentEnvConfig>>
-{
-    BACKEND_ENVS.get_or_init(|| std::sync::RwLock::new(std::collections::HashMap::new()))
-}
-
-/// Register per-backend gateway environment settings from `config.toml`.
-pub fn set_backend_env(backend: Backend, config: AgentEnvConfig) {
-    if let Ok(mut map) = backend_envs().write() {
-        map.insert(backend, config);
-    }
-}
-
-fn current_backend_env(backend: Backend) -> AgentEnvConfig {
-    backend_envs()
-        .read()
-        .ok()
-        .and_then(|map| map.get(&backend).cloned())
-        .unwrap_or_default()
-}
-
 const ENV_COMMAND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Resolve `env_commands` non-interactively with a bounded timeout and merge
@@ -2454,6 +2430,16 @@ impl Run {
     /// Must be called on a tokio runtime. Exactly one of `Finished`,
     /// `Failed`, and `Stopped` is the last event sent.
     pub fn spawn(spec: RunSpec, events: UnboundedSender<RunEvent>) -> Result<Run, Error> {
+        Self::spawn_with_env(spec, &AgentEnvConfig::default(), events)
+    }
+
+    /// Like [`spawn`](Self::spawn) with explicit per-backend gateway
+    /// environment configuration (no global mutable state).
+    pub fn spawn_with_env(
+        spec: RunSpec,
+        env_cfg: &AgentEnvConfig,
+        events: UnboundedSender<RunEvent>,
+    ) -> Result<Run, Error> {
         if let Some(why) = spec.refusal() {
             return Err(Error::Refused(why));
         }
@@ -2476,6 +2462,7 @@ impl Run {
             None,
             conversation,
             external_reads,
+            env_cfg,
             events,
         )
     }
@@ -2506,6 +2493,16 @@ impl Run {
     /// the same process-tree lifetime, cancellation, event parsing, and
     /// watchdog guarantees as an ordinary question.
     pub fn spawn_review(spec: ReviewSpec, events: UnboundedSender<RunEvent>) -> Result<Run, Error> {
+        Self::spawn_review_with_env(spec, &AgentEnvConfig::default(), events)
+    }
+
+    /// Like [`spawn_review`](Self::spawn_review) with explicit per-backend
+    /// gateway environment configuration.
+    pub fn spawn_review_with_env(
+        spec: ReviewSpec,
+        env_cfg: &AgentEnvConfig,
+        events: UnboundedSender<RunEvent>,
+    ) -> Result<Run, Error> {
         spec.validate().map_err(Error::InvalidReview)?;
         let args = spec.args();
         let transcript = spec.transcript.clone();
@@ -2535,6 +2532,7 @@ impl Run {
             transcript,
             conversation,
             external_reads,
+            env_cfg,
             events,
         )?;
         // The ACP transport needs stdin, but a review has no interactive inputs.
@@ -2546,6 +2544,16 @@ impl Run {
     /// repository instructions, hooks, plugins, MCP servers, or approvals.
     pub fn spawn_review_verification(
         spec: ReviewVerificationSpec,
+        events: UnboundedSender<RunEvent>,
+    ) -> Result<Run, Error> {
+        Self::spawn_review_verification_with_env(spec, &AgentEnvConfig::default(), events)
+    }
+
+    /// Like [`spawn_review_verification`](Self::spawn_review_verification) with
+    /// explicit per-backend gateway environment configuration.
+    pub fn spawn_review_verification_with_env(
+        spec: ReviewVerificationSpec,
+        env_cfg: &AgentEnvConfig,
         events: UnboundedSender<RunEvent>,
     ) -> Result<Run, Error> {
         spec.validate().map_err(Error::InvalidReview)?;
@@ -2575,6 +2583,7 @@ impl Run {
             transcript,
             conversation,
             external_reads,
+            env_cfg,
             events,
         )?;
         // The ACP transport needs stdin, but a review has no interactive inputs.
@@ -2591,6 +2600,7 @@ impl Run {
         transcript: Option<Transcript>,
         mut conversation: Option<Conversation>,
         external_reads: Vec<PathBuf>,
+        env_cfg: &AgentEnvConfig,
         events: UnboundedSender<RunEvent>,
     ) -> Result<Run, Error> {
         let started_at = Instant::now();
@@ -2608,7 +2618,6 @@ impl Run {
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .kill_on_drop(true);
-        let env_cfg = current_backend_env(backend);
         let merged_env = resolve_env_with_commands(&env_cfg.env, &env_cfg.env_commands);
         apply_agent_env(&mut command, &env_cfg.env_passthrough, &merged_env);
         if let (Backend::OpenCode, Some(Conversation::Acp(client))) = (backend, &conversation) {

@@ -4865,7 +4865,6 @@ async fn run(
         events.clone(),
     );
     let _ = hub.runs.set(run_manager.clone());
-    sync_agent_envs(&config);
     let (initial_registry, _) =
         crate::forges::build_registry(&config, session.as_ref().map(|s| s.github.clone()));
     let ctx = Ctx {
@@ -7611,7 +7610,6 @@ impl Ctx {
     /// Rebuild the multi-forge registry from the current `Config` and `Session`.
     pub(crate) fn refresh_forges(&self) -> Vec<perch_forge::ForgeSummary> {
         let config = self.config();
-        sync_agent_envs(&config);
         let github = self.github();
         let (registry, summaries) = crate::forges::build_registry(&config, github);
         *self
@@ -12981,45 +12979,6 @@ async fn set_reaction(ctx: &Ctx, item_id: &str, node_id: &str, kind: ReactionKin
 /// timeline then has the deletion, and a comment it refused to delete
 /// comes back where the view took it out. Offline, nothing can be read,
 /// and what was kept is shown again.
-fn sync_agent_envs(config: &Config) {
-    perch_agent::set_backend_env(
-        perch_agent::Backend::ClaudeCode,
-        perch_agent::AgentEnvConfig {
-            env_passthrough: config.agent.env_passthrough.clone(),
-            env: config.agent.env.clone(),
-            env_commands: config.agent.env_commands.clone(),
-            respect_user_config: false,
-        },
-    );
-    perch_agent::set_backend_env(
-        perch_agent::Backend::Codex,
-        perch_agent::AgentEnvConfig {
-            env_passthrough: config.agent.codex.env_passthrough.clone(),
-            env: config.agent.codex.env.clone(),
-            env_commands: config.agent.codex.env_commands.clone(),
-            respect_user_config: false,
-        },
-    );
-    perch_agent::set_backend_env(
-        perch_agent::Backend::Gemini,
-        perch_agent::AgentEnvConfig {
-            env_passthrough: config.agent.gemini.env_passthrough.clone(),
-            env: config.agent.gemini.env.clone(),
-            env_commands: config.agent.gemini.env_commands.clone(),
-            respect_user_config: false,
-        },
-    );
-    perch_agent::set_backend_env(
-        perch_agent::Backend::OpenCode,
-        perch_agent::AgentEnvConfig {
-            env_passthrough: config.agent.opencode.env_passthrough.clone(),
-            env: config.agent.opencode.env.clone(),
-            env_commands: config.agent.opencode.env_commands.clone(),
-            respect_user_config: config.agent.opencode.respect_user_config,
-        },
-    );
-}
-
 fn comment_kind_from_place(place: CommentPlace) -> perch_core::CommentKind {
     match place {
         CommentPlace::Conversation => perch_core::CommentKind::Conversation,
@@ -21586,7 +21545,8 @@ async fn execute_question(
                         perch_agent::Backend::OpenCode | perch_agent::Backend::Gemini
                     ))
             {
-                match perch_agent::Run::spawn(spec.clone(), tx.clone()) {
+                let env_cfg = crate::providers::agent_env_config(&ctx.config().agent, spec.backend);
+                match perch_agent::Run::spawn_with_env(spec.clone(), &env_cfg, tx.clone()) {
                     Err(perch_agent::Error::Refused(_)) => {
                         // A source may have changed since preflight.
                         spec.read_dirs.retain(|path| {
@@ -21604,12 +21564,13 @@ async fn execute_question(
                             archive.is_some() && spec.resume.is_none(),
                             &[],
                         );
-                        perch_agent::Run::spawn(spec, tx)
+                        perch_agent::Run::spawn_with_env(spec, &env_cfg, tx)
                     }
                     spawned => spawned,
                 }
             } else {
-                perch_agent::Run::spawn(spec, tx)
+                let env_cfg = crate::providers::agent_env_config(&ctx.config().agent, spec.backend);
+                perch_agent::Run::spawn_with_env(spec, &env_cfg, tx)
             }
         }
     };
